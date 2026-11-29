@@ -8,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 import type {
   ExtensionAPI,
   ExtensionContext,
-  RegisteredCommand,
   ToolDefinition,
 } from '@oh-my-pi/pi-coding-agent/extensibility/extensions/types';
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
@@ -1724,8 +1723,8 @@ type SentMessage = {
 };
 
 type TestCommand = Omit<
-  RegisteredCommand,
-  'name' | 'sourceInfo' | 'handler' | 'getArgumentCompletions'
+  Parameters<ExtensionAPI['registerCommand']>[1],
+  'handler' | 'getArgumentCompletions'
 > & {
   getArgumentCompletions?: (
     argumentPrefix: string,
