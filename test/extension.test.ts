@@ -366,7 +366,7 @@ Existing /audit command
 
   test('hooks passes its arguments to the skill launcher and shows the output', async () => {
     const { project } = makeProject({
-      hooks: 'console.log(`hooks:${process.argv.slice(2).join(",")}`);\n',
+      hooks: 'console.log("hooks:" + process.argv.slice(2).join(","));\n',
     });
     const harness = loadExtension();
     const ctx = makeContext(project);
