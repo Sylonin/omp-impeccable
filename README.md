@@ -55,6 +55,8 @@ Install or update the upstream Impeccable skill:
 /impeccable update --channel=beta  # follows Impeccable's beta releases from now on; --channel=stable switches back
 ```
 
+A project that runs its own patched engine keeps its patches in `.omp/skills/impeccable/patches`. Install and update refuse to touch such a skill, because replacing the folder would delete that engine. Delete the `patches` folder first to switch to the stock skill.
+
 Run Impeccable from OMP. As in the [Impeccable docs](https://impeccable.style/docs/), `/impeccable` takes a command or a plain request, and anything that is not one of the OMP commands below goes to the skill as written:
 
 ```text

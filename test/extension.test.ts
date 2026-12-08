@@ -378,6 +378,40 @@ Existing /audit command
     );
   });
 
+  test('install and update leave a skill with project patches untouched', async () => {
+    const { project, skillRoot } = makeProject();
+    const patch = path.join(skillRoot, 'patches', '0001-fix.patch');
+    const engine = path.join(skillRoot, 'scripts', 'bin', 'impeccable');
+    fs.mkdirSync(path.dirname(patch), { recursive: true });
+    fs.writeFileSync(patch, 'patch\n');
+    fs.mkdirSync(path.dirname(engine), { recursive: true });
+    fs.writeFileSync(engine, 'patched engine\n');
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+
+    await runCommand(harness, 'update', ctx);
+    await runCommand(harness, 'install --channel=beta', ctx);
+
+    expect(ctx.ui.notifications).toEqual([
+      {
+        message: expect.stringMatching(
+          /^\/impeccable update stopped: .*holds a patches folder/,
+        ),
+        type: 'error',
+      },
+      {
+        message: expect.stringMatching(
+          /^\/impeccable install stopped: .*Installing would replace/,
+        ),
+        type: 'error',
+      },
+    ]);
+    // Refused before the download starts.
+    expect(ctx.ui.statuses).toEqual([]);
+    expect(fs.readFileSync(patch, 'utf8')).toBe('patch\n');
+    expect(fs.readFileSync(engine, 'utf8')).toBe('patched engine\n');
+  });
+
   test('free-form requests and a bare /impeccable go to the skill instead of warning', async () => {
     const { project, skillRoot } = makeProject();
     const harness = loadExtension();

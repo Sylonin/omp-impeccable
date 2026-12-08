@@ -800,6 +800,14 @@ async function installOrUpdate(
   action: 'install' | 'update',
   args: string[],
 ) {
+  // Install and update replace the whole folder, as upstream does, which would delete a project's own patched engine.
+  if (existsSync(join(projectOmpSkillRoot(ctx.cwd), 'patches')))
+    return notifyOrDisplay(
+      pi,
+      ctx,
+      `/impeccable ${action} stopped: .omp/skills/impeccable holds a patches folder, so this project runs its own patched engine. ${action === 'install' ? 'Installing' : 'Updating'} would replace the folder with the stock skill and delete that engine. Update it the way the project documents. To switch to the stock skill anyway, delete .omp/skills/impeccable/patches first.`,
+      'error',
+    );
   showTransientStatus(ctx, `${action} started`);
   const previousVersion = skillVersion(projectOmpSkillRoot(ctx.cwd));
   const installed = await installProjectOmpSkill(
