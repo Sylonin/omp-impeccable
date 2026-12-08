@@ -11,7 +11,7 @@ plugin=$(cd "$(dirname "$0")/../../../.." && pwd)
 skill=$theo/.omp/skills/impeccable
 
 [ "$(git -C "$fork" branch --show-current)" = project ] || { echo "check out branch project in $fork" >&2; exit 1; }
-[ -z "$(git -C "$fork" status --porcelain)" ] || { echo "$fork has uncommitted changes" >&2; exit 1; }
+[ -z "$(git -C "$fork" status --porcelain --untracked-files=no)" ] || { echo "$fork has uncommitted changes" >&2; exit 1; }
 base=$(git -C "$fork" describe --tags --abbrev=0 --match 'cli-v*' HEAD)
 
 (cd "$fork" && bun install --frozen-lockfile >/dev/null && bun run scripts/build.js --skip-root-sync >/dev/null)
