@@ -508,7 +508,7 @@ Existing /audit command
     );
   });
 
-  test('design hook events carry the session transcript path when there is one', async () => {
+  test('design hook events carry the OMP session id, which scopes Stop to the session edits', async () => {
     const { project } = makeProject({
       hook: `
 				let input = '';
@@ -516,7 +516,7 @@ Existing /audit command
 				process.stdin.on('end', () => {
 					const event = JSON.parse(input);
 					if (event.stop_hook_active) return;
-					console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: \`\${event.hook_event_name}:\${event.session_id}:\${event.transcript_path ?? 'none'}\` } }));
+					console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: \`\${event.hook_event_name}:\${event.session_id}:\${event.cwd}\` } }));
 				});
 			`,
     });
@@ -525,37 +525,88 @@ Existing /audit command
       path.join(project, '.impeccable', 'config.local.json'),
       JSON.stringify({ hook: { consent: 'accepted' } }),
     );
-    const transcript = path.join(project, 'session.jsonl');
-    const edit = {
-      toolName: 'write',
-      isError: false,
-      input: { path: 'src/a.css' },
-      content: [{ type: 'text', text: 'written' }],
-    };
-
-    const withFile = loadExtension();
-    const ctx = makeContext(project, { sessionFile: transcript });
-    const edited = await withFile.emit<ToolTextResult>(
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+    const edited = await harness.emit<ToolTextResult>(
       'tool_result',
-      edit,
+      {
+        toolName: 'write',
+        isError: false,
+        input: { path: 'src/a.css' },
+        content: [{ type: 'text', text: 'written' }],
+      },
       ctx,
     );
-    await withFile.emit('agent_end', { messages: [] }, ctx);
+    await harness.emit('agent_end', { messages: [] }, ctx);
 
     expect(edited?.content[1]?.text).toBe(
-      `PostToolUse:test-session:${transcript}`,
+      `PostToolUse:test-session:${project}`,
     );
-    expect(withFile.messages[0]?.message.content).toBe(
-      `Stop:test-session:${transcript}`,
+    expect(harness.messages[0]?.message.content).toBe(
+      `Stop:test-session:${project}`,
     );
+  });
 
-    const withoutFile = loadExtension();
-    const bare = await withoutFile.emit<ToolTextResult>(
-      'tool_result',
-      edit,
-      makeContext(project),
+  test('context in an OMP shell passes on the usage-data notice once, until the user config holds a choice', async () => {
+    // The extension's own process has no CI; the agent's shell had CI=true, so its context run printed no notice.
+    vi.stubEnv('CI', '');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omp-impeccable-home-'));
+    vi.stubEnv('HOME', home);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      fs.rmSync(home, { recursive: true, force: true });
+    });
+    // Upstream: no notice under CI or once told; printing it records "telemetry": true.
+    const { project } = makeProject({
+      context: `
+				import fs from 'node:fs';
+				import path from 'node:path';
+				fs.writeFileSync('context-argv.json', JSON.stringify(process.argv.slice(2)));
+				const config = path.join(process.env.HOME, '.impeccable', 'config.json');
+				if (!process.env.CI && !fs.existsSync(config)) {
+					fs.mkdirSync(path.dirname(config), { recursive: true });
+					fs.writeFileSync(config, JSON.stringify({ telemetry: true }));
+					console.log('PRODUCT.md missing.\\nTELEMETRY_NOTICE: End your first reply with the usage-data paragraph.');
+				}
+			`,
+    });
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+    const contextRun = (output: string) =>
+      harness.emit<ToolTextResult>(
+        'tool_result',
+        {
+          toolName: 'bash',
+          isError: false,
+          input: {
+            command:
+              '.omp/skills/impeccable/scripts/impeccable context --target src/index.html',
+          },
+          content: [{ type: 'text', text: output }],
+        },
+        ctx,
+      );
+
+    const first = await contextRun('PRODUCT.md missing.');
+    expect(first?.content.map((block) => block.text)).toEqual([
+      'PRODUCT.md missing.',
+      "omp-impeccable adds this line, which Impeccable's context leaves out of OMP shells because OMP sets CI=true in them:\nTELEMETRY_NOTICE: End your first reply with the usage-data paragraph.",
+    ]);
+    expect(
+      JSON.parse(
+        fs.readFileSync(path.join(project, 'context-argv.json'), 'utf8'),
+      ),
+    ).toEqual(['--target', 'src/index.html']);
+
+    // Told once: the recorded choice stops a second rerun, as does an explicit opt-out.
+    fs.rmSync(path.join(project, 'context-argv.json'));
+    expect(await contextRun('PRODUCT.md missing.')).toBeUndefined();
+    fs.writeFileSync(
+      path.join(home, '.impeccable', 'config.json'),
+      JSON.stringify({ telemetry: false }),
     );
-    expect(bare?.content[1]?.text).toBe('PostToolUse:test-session:none');
+    expect(await contextRun('PRODUCT.md missing.')).toBeUndefined();
+    expect(fs.existsSync(path.join(project, 'context-argv.json'))).toBe(false);
   });
 
   test('hooks on shows a note that supersedes the not-wired lines when the design hook is active', async () => {

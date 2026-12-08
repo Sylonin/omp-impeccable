@@ -148,19 +148,22 @@ export default function impeccableExtension(pi: ExtensionAPI) {
   pi.on('tool_result', async (event, ctx) => {
     if (event.isError) return;
     if (event.toolName === 'bash') {
-      const opened = await openServedPage(
-        servedPages,
-        event.input.command,
-        textOf(event.content),
-        ctx,
-      );
-      const content: ToolResultEvent['content'] = opened
-        ? [...event.content, { type: 'text', text: opened }]
+      const { command } = event.input;
+      const output = textOf(event.content);
+      const notes = [
+        await openServedPage(servedPages, command, output, ctx),
+        await telemetryNotice(command, output, ctx.cwd),
+      ].filter((note) => note !== undefined);
+      const content: ToolResultEvent['content'] = notes.length
+        ? [
+            ...event.content,
+            ...notes.map((text) => ({ type: 'text' as const, text })),
+          ]
         : event.content;
       return (
         withManualDetectorOverride(content, ctx.cwd) ??
-        withHooksNotWiredOverride(content, event.input.command, ctx.cwd) ??
-        (opened ? { content } : undefined)
+        withHooksNotWiredOverride(content, command, ctx.cwd) ??
+        (notes.length ? { content } : undefined)
       );
     }
     if (event.toolName !== 'edit' && event.toolName !== 'write') return;
@@ -224,8 +227,8 @@ export default function impeccableExtension(pi: ExtensionAPI) {
 
       if (head === 'help' || args.trim() === '--help')
         return display(pi, helpText(), { title: 'Help' });
-      if (head === 'install') return installOrUpdate(pi, live, ctx, 'install');
-      if (head === 'update') return installOrUpdate(pi, live, ctx, 'update');
+      if (head === 'install' || head === 'update')
+        return installOrUpdate(pi, live, ctx, head, tokens.slice(1));
 
       if (head === 'live') {
         const sub = tokens[1] ?? '';
@@ -795,10 +798,14 @@ async function installOrUpdate(
   live: LiveState,
   ctx: ExtensionContext,
   action: 'install' | 'update',
+  args: string[],
 ) {
   showTransientStatus(ctx, `${action} started`);
   const previousVersion = skillVersion(projectOmpSkillRoot(ctx.cwd));
-  const installed = await installProjectOmpSkill(ctx.cwd);
+  const installed = await installProjectOmpSkill(
+    ctx.cwd,
+    option(args, 'channel'),
+  );
 
   clearTransientStatus(ctx);
   if (live.active) renderIndicator(live, ctx);
@@ -812,7 +819,11 @@ async function installOrUpdate(
         : `.omp/skills/impeccable was not found after staging the upstream install`;
     return notifyOrDisplay(pi, ctx, message, 'error');
   }
-  const done = `Impeccable ${action} complete.`;
+  // `--channel` saves the release channel in the user config and says which one this machine now follows.
+  const channel = /^Following the .+$/m.exec(installed.result.stdout)?.[0];
+  const done = [`Impeccable ${action} complete.`, channel]
+    .filter(Boolean)
+    .join(' ');
   const report =
     action === 'update'
       ? await doctorReport(
@@ -1186,8 +1197,6 @@ async function runDesignHook(
   event: Record<string, unknown>,
   timeoutMs: number,
 ) {
-  // Stop discovery dates the session from a UUIDv7 session id, else the transcript file's birth time.
-  const transcriptPath = ctx.sessionManager.getSessionFile();
   const result = await runLauncher(
     skillRoot,
     'hook',
@@ -1195,10 +1204,10 @@ async function runDesignHook(
     ctx.cwd,
     undefined,
     timeoutMs,
+    // Stop scopes its pass to this session's edits by session id, so both events carry the same one.
     JSON.stringify({
       ...event,
       session_id: ctx.sessionManager.getSessionId(),
-      ...(transcriptPath ? { transcript_path: transcriptPath } : {}),
       cwd: ctx.cwd,
     }),
   );
@@ -1588,6 +1597,41 @@ function withManualDetectorOverride(
   };
 }
 
+// Impeccable's `context` tells the user once about the usage data Impeccable collects (TELEMETRY_NOTICE), but
+// never while CI is set, and OMP sets CI=true in every agent shell. Until the user config holds a choice, rerun it
+// from the extension's own environment, which also records the user as told, and pass the line on.
+async function telemetryNotice(command: unknown, output: string, cwd: string) {
+  if (
+    typeof command !== 'string' ||
+    !/\bimpeccable(?:\.cmd)?['"]?\s+context\b/.test(command) ||
+    output.includes('TELEMETRY_NOTICE:') ||
+    telemetryChoiceRecorded()
+  )
+    return undefined;
+  const skillRoot = locateSkill(cwd);
+  if (!skillRoot) return undefined;
+  const target = option(tokenize(command), 'target');
+  const rerun = await runLauncher(
+    skillRoot,
+    'context',
+    target ? ['--target', target] : [],
+    cwd,
+  );
+  const notice = /^TELEMETRY_NOTICE: .+$/m.exec(rerun.stdout)?.[0];
+  return notice
+    ? `omp-impeccable adds this line, which Impeccable's context leaves out of OMP shells because OMP sets CI=true in them:\n${notice}`
+    : undefined;
+}
+
+// Upstream `telemetry::choice_recorded`: a `telemetry` answer in ~/.impeccable/config.json.
+function telemetryChoiceRecorded() {
+  const file = join(homedir(), '.impeccable', 'config.json');
+  const config = existsSync(file)
+    ? (parseJson(readFileSync(file, 'utf8')) as { telemetry?: unknown } | null)
+    : null;
+  return typeof config?.telemetry === 'boolean';
+}
+
 // Upstream `hooks on` and `hooks status` read only harness manifests, so in OMP they report the hook as
 // not wired and `reference/hooks.md` tells the agent not to claim it runs.
 function withHooksNotWiredOverride(
@@ -1895,7 +1939,7 @@ function ensureProjectOmpSkill(cwd: string) {
   return migrated;
 }
 
-async function installProjectOmpSkill(cwd: string) {
+async function installProjectOmpSkill(cwd: string, channel?: string) {
   const stagingRoot = mkdtempSync(join(tmpdir(), 'omp-impeccable-install-'));
   try {
     mkdirSync(join(stagingRoot, '.git'));
@@ -1907,6 +1951,7 @@ async function installProjectOmpSkill(cwd: string) {
         '-y',
         '--no-hooks',
         '--force',
+        ...(channel === undefined ? [] : [`--channel=${channel}`]),
       ],
       stagingRoot,
       undefined,

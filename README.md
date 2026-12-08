@@ -29,6 +29,7 @@ Since Impeccable 4.6, `npx impeccable install --providers=omp` installs the skil
 | Design hook | None; the skill asks for one manual detector run instead, and `hooks status` reports no wired harness | Runs after `edit`/`write` and when the agent finishes |
 | Live mode | The agent runs `live-poll` as a foreground loop and pauses it after three empty 10-minute polls | Background poll that keeps waiting without spending agent turns; events arrive as hidden messages while OMP stays usable |
 | Decision page and component review | `serve-question` and `component-review serve` refuse with "no browser", because OMP sets `CI=true` in its shell | Served, and opened in your browser |
+| Usage-data notice | `impeccable context` never shows it, because OMP sets `CI=true` in its shell | Passed on to the agent once, as upstream intends |
 
 ## Install
 
@@ -51,6 +52,7 @@ Install or update the upstream Impeccable skill:
 ```text
 /impeccable install              # installs latest upstream skill into .omp/skills/impeccable and its subagents into .omp/agents
 /impeccable update               # updates that skill from upstream, then shows the project's doctor report
+/impeccable update --channel=beta  # follows Impeccable's beta releases from now on; --channel=stable switches back
 ```
 
 Run Impeccable from OMP. As in the [Impeccable docs](https://impeccable.style/docs/), `/impeccable` takes a command or a plain request, and anything that is not one of the OMP commands below goes to the skill as written:
@@ -75,7 +77,7 @@ A request that starts with an OMP command word (`install`, `update`, `live`, `st
 
 Pinned shortcuts are handled by the plugin when it is loaded. The `.omp/commands/*.md` file is also a native OMP fallback prompt, so the project still documents the shortcut.
 
-Upstream installs the design hook as a harness manifest. OMP has none, so the plugin runs the same hook itself once `/impeccable hooks on` has recorded consent in `.impeccable/config.local.json`. It scans files changed by the `edit` and `write` tools and appends findings to the tool result. When the agent finishes, it runs upstream's deep pass over the files changed during the session, including UI files the agent wrote through the shell, and, if there are findings, starts one follow-up turn to handle them. Upstream `impeccable context` and `hooks status` cannot see this hook, so the plugin marks their `MANUAL_DETECTOR_REQUIRED` request and "not wired" lines as covered. It also passes the OMP session id to `build-phase` commands, so the end-of-run pass can remind the agent of a comp build it left unfinished.
+Upstream installs the design hook as a harness manifest. OMP has none, so the plugin runs the same hook itself once `/impeccable hooks on` has recorded consent in `.impeccable/config.local.json`. It scans files changed by the `edit` and `write` tools and appends findings to the tool result. When the agent finishes, it runs upstream's deep pass over the files the agent changed during the session and, if there are findings, starts one follow-up turn to handle them. From Impeccable 4.13.4 each finding is reported once per session. Upstream `impeccable context` and `hooks status` cannot see this hook, so the plugin marks their `MANUAL_DETECTOR_REQUIRED` request and "not wired" lines as covered. It also passes the OMP session id to `build-phase` commands, so the end-of-run pass can remind the agent of a comp build it left unfinished.
 
 Start the non-blocking live loop:
 
@@ -113,9 +115,13 @@ Impeccable asks for some choices on a local web page: the direction round's deci
 
 When the OMP session has a UI and its own environment shows a desktop (no `CI`, a display on Linux, not SSH without one), the plugin exports Impeccable's `IMPECCABLE_QUESTION_FORCE=1` override for the session's shells. Commands stay as the agent wrote them. Once a page prints its URL, the plugin opens it in your browser and tells the agent so. The browser follows Impeccable's own order: `IMPECCABLE_BROWSER`, then `browser` in `.impeccable/config.local.json` or `config.json`, then `BROWSER`, then the system opener. A blocking `serve-question` and `serve-question --start --open` open the page themselves. A value of `IMPECCABLE_QUESTION_FORCE` you set yourself is left alone.
 
+### Usage data
+
+Impeccable collects anonymous usage data: which visual template a design was inspired by, never code, files or project names (see [impeccable.style/privacy](https://impeccable.style/privacy)). Upstream tells you once, through the agent, when `impeccable context` runs, but not while `CI` is set, so in OMP's shells it never would. Until `~/.impeccable/config.json` records a choice, the plugin runs `context` once more from its own environment, which records that you were told, and passes the notice on to the agent. To opt out, ask the agent, or set `DO_NOT_TRACK=1` or `IMPECCABLE_NO_TELEMETRY=1`. Opting out also turns off world building and update checks.
+
 ### Impeccable account features
 
-A signed-in Impeccable account (`npx impeccable login`) adds background work that the launcher skips while `CI` is set: design health sync, critique and prototype history uploads, daily setup reports, and taste and switch sync. Because OMP sets `CI=true` in every agent shell command, that work does not run from commands the agent runs, and the plugin has no Impeccable override for it as it does for decision pages. Set `PI_BASH_NO_CI=1` before starting OMP if you want it; that drops `CI=true` from every agent command, not only Impeccable's. The plugin's own background live poll runs without `CI`, so a variant you accept is saved to your account, and the plugin tells you the page it was saved to. Upstream connects its `impeccable` MCP server and Loop to Claude Code, Codex, Cursor, GitHub Copilot CLI and opencode (`impeccable loop connect`), not to OMP, so the plugin does not add them either.
+A signed-in Impeccable account (`npx impeccable login`) adds background work that the launcher skips while `CI` is set: design health sync, critique and prototype history uploads, daily setup reports, and taste and switch sync. Because OMP sets `CI=true` in every agent shell command, that work does not run from commands the agent runs, and the plugin has no Impeccable override for it as it does for decision pages. Set `PI_BASH_NO_CI=1` before starting OMP if you want it; that drops `CI=true` from every agent command, not only Impeccable's. The plugin's own background live poll runs without `CI`, so a variant you accept is saved to your account, and the plugin tells you the page it was saved to. Upstream connects its `impeccable` MCP server and Loop (`impeccable loop connect`) and a repository's How we build lines to Claude Code, Codex, Cursor, GitHub Copilot CLI, opencode and Antigravity, not to OMP, so the plugin does not add them either.
 
 ## Attribution
 

@@ -149,8 +149,8 @@ export function helpText() {
   return `Usage:
 /impeccable [request]
 /impeccable <command> [target]
-/impeccable install
-/impeccable update
+/impeccable install [--channel=stable|beta]
+/impeccable update [--channel=stable|beta]
 /impeccable live [--target <path> | request] [--delivery=steer|followUp|aside]
 /impeccable live status
 /impeccable live stop
