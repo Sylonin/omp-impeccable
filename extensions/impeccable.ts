@@ -2093,21 +2093,20 @@ function projectRoot(cwd: string) {
   return resolve(cwd);
 }
 
+// The package has no main entry, only a bin, so `require.resolve('impeccable')` always throws: resolve its manifest.
 function resolveImpeccableCli() {
   try {
-    let current = dirname(require.resolve('impeccable'));
-    while (current !== dirname(current)) {
-      const candidate = join(current, 'package.json');
-      if (existsSync(candidate)) {
-        const cli = join(current, 'cli', 'bin', 'cli.js');
-        if (existsSync(cli)) return cli;
-      }
-      current = dirname(current);
-    }
+    const manifest = require.resolve('impeccable/package.json');
+    const { bin } = JSON.parse(readFileSync(manifest, 'utf8')) as {
+      bin?: { impeccable?: unknown };
+    };
+    if (typeof bin?.impeccable !== 'string') return null;
+    const cli = join(dirname(manifest), bin.impeccable);
+    return existsSync(cli) ? cli : null;
   } catch {
     /* dependency absent in local dev; use npx */
+    return null;
   }
-  return null;
 }
 
 function runImpeccable(
