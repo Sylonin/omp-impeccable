@@ -20,7 +20,7 @@ That means you can keep chatting with the agent while Impeccable watches the bro
 
 ### Compared with upstream's own OMP support
 
-Since Impeccable 4.6, `npx impeccable install --providers=omp` installs the skill into `.omp/skills/impeccable` or `~/.omp/agent/skills`. That install is the same skill this plugin installs. As of 4.11, upstream still leaves the rest out for OMP:
+Since Impeccable 4.6, `npx impeccable install --providers=omp` installs the skill into `.omp/skills/impeccable` or `~/.omp/agent/skills`. That install is the same skill this plugin installs. As of 4.13, upstream still leaves the rest out for OMP:
 
 | | Upstream `--providers=omp` | omp-impeccable |
 |---|---|---|

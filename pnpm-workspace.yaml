@@ -29,3 +29,4 @@ minimumReleaseAgeExclude:
   - '@impeccable/cli-linux-x64@0.1.27'
   - '@impeccable/cli-windows-x64@0.1.27'
   - impeccable@4.10.0
+  - impeccable@4.13.4
