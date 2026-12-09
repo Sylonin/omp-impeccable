@@ -1746,6 +1746,28 @@ Existing /audit command
     expect(frontmatter).toMatch(/^thinkingLevel: high$/m);
     expect(converted).toContain('.omp/skills/impeccable/reference');
   });
+
+  test('subagents get no parent skills or memory unless upstream sets them', () => {
+    const agent = (...fields: string[]) =>
+      ompAgent(
+        [
+          '---',
+          'name: impeccable-documenter',
+          ...fields,
+          '---',
+          'Body.',
+          '',
+        ].join('\n'),
+      ).split('\n---\n')[0];
+
+    const plain = agent('description: Records DESIGN.md.');
+    expect(plain).toMatch(/^skills: \[\]$/m);
+    expect(plain).toMatch(/^memory: false$/m);
+
+    const declared = agent('skills: [impeccable]', 'memory: true');
+    expect(declared.match(/^skills:.*$/gm)).toEqual(['skills: [impeccable]']);
+    expect(declared.match(/^memory:.*$/gm)).toEqual(['memory: true']);
+  });
 });
 
 type Completion = {

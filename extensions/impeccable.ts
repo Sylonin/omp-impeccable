@@ -2055,10 +2055,21 @@ export function ompAgent(claudeAgent: string) {
           disallowed.push(source[++index].replace(/^\s+-\s*/, ''));
       }
       if (disallowed) allowTools(lines, disallowed);
+      for (const [key, value] of ompAgentDefaults)
+        if (!lines.some((line) => line.startsWith(`${key}:`)))
+          lines.push(`${key}: ${value}`);
       return `---\n${[...lines, 'managed-by: omp-impeccable'].join('\n')}\n---\n`;
     },
   );
 }
+
+// OMP subagents get every parent skill and the parent's memory recall unless told otherwise (`skills`
+// allowlist, omp 19.4.7+; `memory: false`, 19.4.3+). These agents read the skill's files by path and use
+// no other skill or memory, so both only fill their prompts. An upstream value for either key wins.
+const ompAgentDefaults = [
+  ['skills', '[]'],
+  ['memory', 'false'],
+] as const;
 
 // Rewrites (or adds) the `tools` line to the allowed tools minus the OMP tools matching Claude's `disallowed`.
 function allowTools(lines: string[], disallowed: string[]) {
