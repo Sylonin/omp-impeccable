@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Prints what changed upstream between two Impeccable CLI releases in the parts omp-impeccable mirrors or overrides.
 # Usage: audit.sh <old cli tag, e.g. cli-v4.11.1> [<new cli tag; default the newest>]
-# Env: IMPECCABLE_FORK (default ~/src/impeccable-fork; its `origin` is pbakaus/impeccable).
+# Env: IMPECCABLE_CLONE, a clone of pbakaus/impeccable whose `origin` is upstream. Without it the script keeps a
+# partial clone (blobs under 1 MB) in ${XDG_CACHE_HOME:-~/.cache}/omp-impeccable/impeccable.
 set -eu
 old=${1:?usage: audit.sh <old cli tag> [<new cli tag>]}
-fork=${IMPECCABLE_FORK:-$HOME/src/impeccable-fork}
 plugin=$(cd "$(dirname "$0")/../../../.." && pwd)
-cd "$fork"
+clone=${IMPECCABLE_CLONE:-${XDG_CACHE_HOME:-$HOME/.cache}/omp-impeccable/impeccable}
+[ -d "$clone/.git" ] || git clone -q --filter=blob:limit=1m --no-checkout https://github.com/pbakaus/impeccable.git "$clone"
+cd "$clone"
 git fetch -q origin --tags
 new=${2:-$(git tag -l 'cli-v*' --sort=-v:refname | head -1)}
 ov=${old#cli-v} nv=${new#cli-v}
@@ -39,9 +41,17 @@ git diff --stat=120 "$old" "$new" -- .omp/skills/impeccable/SKILL.md .omp/skills
   crates/hook/src crates/live/src/live_poll.rs crates/live/src/instructions.rs crates/live/src/browser_open.rs \
   crates/context/src/context_cli.rs crates/skills/src/commands.rs | cat
 
-section "Command table and utility routes in the OMP skill (- old, + new)"
-table() { git show "$1:.omp/skills/impeccable/SKILL.md" | grep -oE '^\| `[a-z-]+|^\*\*[A-Za-z /]+:\*\*|^[A-Z][a-z]+: ' || true; }
+section "Commands and utilities in the OMP skill (- old, + new): table rows, route labels, the Utilities line's commands"
+# shellcheck disable=SC2016 # the backticks are Markdown, not command substitution
+table() {
+  git show "$1:.omp/skills/impeccable/SKILL.md" | grep -oE '^\| `[a-z-]+|^\*\*[A-Za-z /]+:\*\*|^[A-Z][a-z]+: ' || true
+  git show "$1:.omp/skills/impeccable/SKILL.md" | grep -E '^Utilities: ' | grep -oE '`[a-z-]+`' | sed 's/^/Utilities /' || true
+}
 diff <(table "$old") <(table "$new") || true
+
+section "Reference files (- old, + new): a removed one may be a command the plugin still lists"
+refs() { git ls-tree --name-only "$1" .omp/skills/impeccable/reference/ | sed 's|.*/||'; }
+diff <(refs "$old") <(refs "$new") || true
 
 section "Live events that need an agent reply (- plugin agentReplyEvents, + upstream)"
 diff <(sed -n '/^const agentReplyEvents/,/]);/p' "$plugin/extensions/impeccable.ts" | grep -o "'[a-z_]*'" | tr -d "'" | sort) \
