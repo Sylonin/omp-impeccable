@@ -161,6 +161,35 @@ describe('impeccable extension', () => {
     expect(craft?.description).toMatch(/confirmed-brief-then-build/);
   });
 
+  test('foundations counts as a command only while the installed skill has its reference file', async () => {
+    const { project, skillRoot } = makeProject();
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+    await harness.emit('session_start', {}, ctx);
+    const offered = async () =>
+      (await argumentCompletions(harness, 'f')).map(({ value }) => value);
+    const help = async () => {
+      await runCommand(harness, 'help', ctx);
+      return harness.messages.at(-1)?.message.content;
+    };
+
+    expect(await offered()).toEqual([]);
+    expect(await help()).toMatch(/, doctor\n/);
+    await runCommand(harness, 'pin foundations', ctx);
+    expect(ctx.ui.notifications.at(-1)).toEqual({
+      message: 'Cannot pin foundations; choose an upstream Impeccable command.',
+      type: 'warning',
+    });
+
+    fs.mkdirSync(path.join(skillRoot, 'reference'), { recursive: true });
+    fs.writeFileSync(
+      path.join(skillRoot, 'reference', 'foundations.md'),
+      '# Foundations\n',
+    );
+    expect(await offered()).toEqual(['foundations']);
+    expect(await help()).toMatch(/, doctor, foundations\n/);
+  });
+
   test('pin creates an OMP command shortcut handled by the extension', async () => {
     const { project, skillRoot } = makeProject();
     const harness = loadExtension();

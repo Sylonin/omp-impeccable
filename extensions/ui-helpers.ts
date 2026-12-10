@@ -2,8 +2,8 @@ export const agentCommands = [
   'init',
   'teach',
   'document',
-  'craft',
   'shape',
+  'craft',
   'critique',
   'audit',
   'polish',
@@ -11,6 +11,7 @@ export const agentCommands = [
   'quieter',
   'distill',
   'harden',
+  'clarify',
   'onboard',
   'animate',
   'colorize',
@@ -18,7 +19,6 @@ export const agentCommands = [
   'layout',
   'delight',
   'overdrive',
-  'clarify',
   'adapt',
   'optimize',
   'extract',
@@ -26,6 +26,9 @@ export const agentCommands = [
   'doctor',
   'foundations',
 ] as const;
+
+// Each counts only while the installed skill has reference/<command>.md: 4.13.6 dropped foundations, which stable 4.13.2 still has.
+export const referenceOnlyCommands: readonly string[] = ['foundations'];
 
 export const extensionCommandDescriptions = new Map<string, string>([
   ['live', 'Start Impeccable live mode in the background'],
@@ -145,7 +148,7 @@ export const fallbackAgentCommandDescriptions = new Map<string, string>([
   ],
 ]);
 
-export function helpText() {
+export function helpText(commands: readonly string[]) {
   return `Usage:
 /impeccable [request]
 /impeccable <command> [target]
@@ -165,7 +168,7 @@ OMP commands:
 live, status, stop, install, update, pin, unpin, hooks, help
 
 Upstream Impeccable commands:
-init, teach, document, shape, craft, critique, audit, polish, bolder, quieter, distill, harden, clarify, onboard, animate, colorize, typeset, layout, delight, overdrive, adapt, optimize, extract, generate, doctor, foundations
+${commands.join(', ')}
 
 This extension does not vendor Impeccable. It stages the upstream skill, stores the managed copy at .omp/skills/impeccable and its subagents at .omp/agents in your project, then wraps live mode so the poller runs in the background.`;
 }

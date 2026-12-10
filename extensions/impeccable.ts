@@ -31,6 +31,7 @@ import {
   extensionCommandDescriptions,
   fallbackAgentCommandDescriptions,
   helpText,
+  referenceOnlyCommands,
 } from './ui-helpers.ts';
 
 export default function impeccableExtension(pi: ExtensionAPI) {
@@ -241,7 +242,9 @@ export default function impeccableExtension(pi: ExtensionAPI) {
       const head = tokens[0] ?? '';
 
       if (head === 'help' || args.trim() === '--help')
-        return display(pi, helpText(), { title: 'Help' });
+        return display(pi, helpText(agentCommandsIn(ctx.cwd)), {
+          title: 'Help',
+        });
       if (head === 'install' || head === 'update')
         return installOrUpdate(pi, live, ctx, head, tokens.slice(1));
 
@@ -262,7 +265,7 @@ export default function impeccableExtension(pi: ExtensionAPI) {
       // Upstream routes anything else (a command, a free-form request, or nothing) through SKILL.md.
       showTransientStatus(
         ctx,
-        isAgentCommand(head) ? `${head} queued` : 'request queued',
+        isAgentCommand(head, ctx.cwd) ? `${head} queued` : 'request queued',
       );
       const skillRoot = await ensureSkill(pi, ctx);
       if (!skillRoot) return;
@@ -1367,7 +1370,7 @@ async function pinCommand(
       tone: 'warning',
     });
   }
-  if (!isSafeCommandName(command) || !isAgentCommand(command)) {
+  if (!isSafeCommandName(command) || !isAgentCommand(command, ctx.cwd)) {
     return notifyOrDisplay(
       pi,
       ctx,
@@ -2050,15 +2053,29 @@ export function summarizeLiveStatus(output: string) {
   return `Impeccable live: ${server} · ${phase} · ${target}${more}`;
 }
 
-function isAgentCommand(command: string) {
-  return (agentCommands as readonly string[]).includes(command);
+// A command in referenceOnlyCommands counts only while the installed skill has its reference file.
+function agentCommandsIn(cwd: string): readonly string[] {
+  const skillRoot = locateSkill(cwd);
+  if (!skillRoot) return agentCommands;
+  return agentCommands.filter(
+    (command) =>
+      !referenceOnlyCommands.includes(command) ||
+      existsSync(join(skillRoot, 'reference', `${command}.md`)),
+  );
+}
+
+function isAgentCommand(command: string, cwd: string) {
+  return agentCommandsIn(cwd).includes(command);
 }
 
 function completions(prefix: string, cwd = process.cwd()) {
   const trimmedStart = prefix.trimStart();
   if (/\s/.test(trimmedStart)) return null;
   const descriptions = installedCommandDescriptions(cwd);
-  const commands = [...extensionCommandDescriptions.keys(), ...agentCommands];
+  const commands = [
+    ...extensionCommandDescriptions.keys(),
+    ...agentCommandsIn(cwd),
+  ];
   const matches = commands.filter((command) =>
     command.startsWith(trimmedStart),
   );
