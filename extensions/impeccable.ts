@@ -34,6 +34,11 @@ import {
 
 export default function impeccableExtension(pi: ExtensionAPI) {
   const { z } = pi.zod;
+  const ownTools = new Set<string>();
+  const registerTool: ExtensionAPI['registerTool'] = (tool) => {
+    if (!tool.hidden) ownTools.add(tool.name);
+    pi.registerTool(tool);
+  };
   let ctxRef: ExtensionContext | undefined;
   const live: LiveState = { active: false, delivery: 'steer' };
   const pinnedCommandNames = new Set<string>();
@@ -54,6 +59,15 @@ export default function impeccableExtension(pi: ExtensionAPI) {
     );
     registerPinnedCommands(pi, pinnedCommandNames, ctx.cwd);
     if (live.active) startIndicator(live, ctx);
+  });
+
+  // omp sends every extension tool to a subagent; without bash they arrive as full schemas.
+  pi.on('session_start', async (_event, ctx) => {
+    if (ctx.agent.kind !== 'sub') return;
+    const active = pi.getActiveTools();
+    if (active.includes('bash')) return;
+    const kept = active.filter((name) => !ownTools.has(name));
+    if (kept.length < active.length) await pi.setActiveTools(kept);
   });
 
   pi.on('session_shutdown', async (_event, ctx) => {
@@ -293,7 +307,7 @@ export default function impeccableExtension(pi: ExtensionAPI) {
       .optional(),
   });
 
-  pi.registerTool({
+  registerTool({
     name: 'impeccable_live_reply',
     label: 'Impeccable Live Reply',
     description:
@@ -346,7 +360,7 @@ export default function impeccableExtension(pi: ExtensionAPI) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: 'impeccable_live_complete',
     label: 'Impeccable Live Complete',
     description:

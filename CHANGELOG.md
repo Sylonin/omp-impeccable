@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Hide `impeccable_live_reply` and `impeccable_live_complete` from subagents that have no `bash`. OMP adds every extension tool to every subagent and sends them as full schemas when `bash` is missing, which inflates the subagent's first prompt. Subagents with `bash` and the main session are unchanged. A user-written agent without `bash` that lists one of these tools in its `tools:` line loses it.
 - Pass Impeccable's one-time usage-data notice on to the agent. `impeccable context` prints it (`TELEMETRY_NOTICE`) until the user has been told, but never while `CI` is set, and OMP sets `CI=true` in every agent shell, so OMP users were never told. While `~/.impeccable/config.json` holds no telemetry choice, the plugin reruns `context` from its own environment after the agent's run and adds the line to the result. That run records the user as told, as upstream's does.
 - Add `--channel=stable|beta` to `/impeccable install` and `/impeccable update`. Impeccable 4.13 saves the channel in the user config, and later installs and updates follow it.
 - Stop `/impeccable install` and `/impeccable update` when `.omp/skills/impeccable` holds a `patches` folder. Both replace the whole folder, as upstream's own install and update do, so they would delete a project's own patched engine and its patches. The message says how to switch to the stock skill anyway.

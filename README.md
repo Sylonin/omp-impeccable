@@ -31,6 +31,10 @@ Since Impeccable 4.6, `npx impeccable install --providers=omp` installs the skil
 | Decision page and component review | `serve-question` and `component-review serve` refuse with "no browser", because OMP sets `CI=true` in its shell | Served, and opened in your browser |
 | Usage-data notice | `impeccable context` never shows it, because OMP sets `CI=true` in its shell | Passed on to the agent once, as upstream intends |
 
+### Subagent prompts
+
+OMP adds every extension tool to every subagent, and sends them as full schemas when the agent has no `bash`. The plugin therefore removes `impeccable_live_reply` and `impeccable_live_complete` from subagents without `bash`. Subagents with `bash` and the main session keep them. A user-written agent without `bash` that lists one of these tools in its `tools:` line loses it.
+
 ## Install
 
 Needs OMP 19.2.0 or later.

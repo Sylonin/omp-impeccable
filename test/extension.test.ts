@@ -1713,6 +1713,49 @@ Existing /audit command
     ]);
   });
 
+  describe('tools in subagents', () => {
+    const ownTools = ['impeccable_live_reply', 'impeccable_live_complete'];
+    const others = ['read', 'yield', 'other_ext_tool'];
+
+    test("a subagent without bash loses only this extension's tools", async () => {
+      const harness = loadExtension([], {
+        activeTools: [...others, ...ownTools],
+      });
+
+      await harness.emit(
+        'session_start',
+        {},
+        makeContext(root, { agentKind: 'sub' }),
+      );
+
+      expect(harness.activeToolCalls).toEqual([others]);
+    });
+
+    test('a subagent with bash keeps every tool', async () => {
+      const harness = loadExtension([], {
+        activeTools: [...others, 'bash', ...ownTools],
+      });
+
+      await harness.emit(
+        'session_start',
+        {},
+        makeContext(root, { agentKind: 'sub' }),
+      );
+
+      expect(harness.activeToolCalls).toEqual([]);
+    });
+
+    test('the main session keeps every tool', async () => {
+      const harness = loadExtension([], {
+        activeTools: [...others, ...ownTools],
+      });
+
+      await harness.emit('session_start', {}, makeContext(root));
+
+      expect(harness.activeToolCalls).toEqual([]);
+    });
+  });
+
   test('summarizeLiveStatus handles empty and non-JSON output', () => {
     expect(summarizeLiveStatus('')).toBe('No Impeccable live status.');
     expect(summarizeLiveStatus('plain text')).toBe('plain text');
@@ -1785,6 +1828,7 @@ type Harness = {
   commands: Map<string, TestCommand>;
   tools: Map<string, ToolDefinition>;
   messages: SentMessage[];
+  activeToolCalls: string[][];
   emit<T = unknown>(
     name: string,
     event?: unknown,
@@ -1842,6 +1886,7 @@ type TestCommand = Omit<
 type TestContext = {
   cwd: string;
   hasUI: boolean;
+  agent: { kind: 'main' | 'sub' };
   ui: TestUI;
   isIdle: () => boolean;
   signal: AbortSignal | undefined;
@@ -1917,8 +1962,12 @@ function impeccableCommand(harness: Harness): TestCommand {
 
 function loadExtension(
   extraCommands: SlashCommandInfo[] = [],
-  { getCommandsUnavailable = false }: { getCommandsUnavailable?: boolean } = {},
+  {
+    getCommandsUnavailable = false,
+    activeTools = [],
+  }: { getCommandsUnavailable?: boolean; activeTools?: string[] } = {},
 ): Harness {
+  const activeToolCalls: string[][] = [];
   const handlers = new Map<string, EventHandler[]>();
   const commands = new Map<string, TestCommand>();
   const tools = new Map<string, ToolDefinition>();
@@ -1952,6 +2001,10 @@ function loadExtension(
       tools.set(tool.name, tool);
     },
     registerMessageRenderer() {},
+    getActiveTools: () => activeTools,
+    async setActiveTools(names: string[]) {
+      activeToolCalls.push(names);
+    },
     sendMessage(
       message: SentMessage['message'],
       options: SentMessage['options'],
@@ -1977,6 +2030,7 @@ function loadExtension(
     commands,
     tools,
     messages,
+    activeToolCalls,
     async emit<T = unknown>(
       name: string,
       event: unknown = {},
@@ -1999,7 +2053,9 @@ function makeContext(
     hasUI = true,
     throwOnNotify,
     sessionFile,
+    agentKind = 'main',
   }: {
+    agentKind?: 'main' | 'sub';
     idle?: boolean;
     hasUI?: boolean;
     throwOnNotify?: (message: string) => boolean;
@@ -2029,6 +2085,7 @@ function makeContext(
   return {
     cwd,
     hasUI,
+    agent: { kind: agentKind },
     ui,
     isIdle: () => idle,
     signal: undefined,
