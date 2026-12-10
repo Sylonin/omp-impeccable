@@ -1833,6 +1833,52 @@ Existing /audit command
     expect(converted).toContain('.omp/skills/impeccable/reference');
   });
 
+  test("subagents without tools get Claude Code's default tool list", () => {
+    const agent = (name: string, ...fields: string[]) =>
+      ompAgent(
+        ['---', `name: ${name}`, ...fields, '---', 'Body.', ''].join('\n'),
+      ).split('\n---\n')[0];
+    const toolsOf = (frontmatter: string) =>
+      /^tools: (.*)$/m.exec(frontmatter)?.[1].split(', ');
+
+    const documenter = toolsOf(
+      agent('impeccable-documenter', 'description: Records DESIGN.md.'),
+    );
+    expect(documenter).toContain('read');
+    expect(documenter).toContain('write');
+    expect(documenter).not.toContain('task');
+    expect(documenter).not.toContain('generate_image');
+
+    const producer = toolsOf(
+      agent('impeccable-asset-producer', 'description: Produces plates.'),
+    );
+    expect(producer).toContain('generate_image');
+    expect(producer).not.toContain('task');
+
+    const denied = toolsOf(
+      agent('impeccable-asset-producer', 'disallowedTools: Write, Edit'),
+    );
+    expect(denied).toContain('generate_image');
+    expect(denied).not.toContain('write');
+  });
+
+  test('an upstream tools line is kept as is', () => {
+    const frontmatter = ompAgent(
+      [
+        '---',
+        'name: impeccable-asset-producer',
+        'tools: Read, Bash, Glob, Grep',
+        '---',
+        'Body.',
+        '',
+      ].join('\n'),
+    ).split('\n---\n')[0];
+
+    expect(frontmatter.match(/^tools:.*$/gm)).toEqual([
+      'tools: Read, Bash, Glob, Grep',
+    ]);
+  });
+
   test('subagents get no parent skills or memory unless upstream sets them', () => {
     const agent = (...fields: string[]) =>
       ompAgent(
