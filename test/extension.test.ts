@@ -786,6 +786,105 @@ Existing /audit command
     );
   });
 
+  test('design hook events carry the file text from before the call, so the engine reports only what the call introduced', async () => {
+    const { project } = makeProject({
+      hook: `
+				let input = '';
+				process.stdin.on('data', (chunk) => (input += chunk));
+				process.stdin.on('end', () => {
+					const event = JSON.parse(input);
+					if (event.hook_event_name !== 'PostToolUse') return;
+					const r = event.tool_response;
+					const seen = r ? [r.type, r.filePath === event.tool_input.file_path, r.originalFile, r.content] : [];
+					console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: JSON.stringify([event.tool_name, ...seen]) } }));
+				});
+			`,
+    });
+    fs.mkdirSync(path.join(project, '.impeccable'));
+    fs.writeFileSync(
+      path.join(project, '.impeccable', 'config.local.json'),
+      JSON.stringify({ hook: { consent: 'accepted' } }),
+    );
+    fs.mkdirSync(path.join(project, 'src'));
+    const file = (name: string) => path.join(project, 'src', name);
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+    const notes = async (result: Record<string, unknown>) =>
+      (
+        await harness.emit<ToolTextResult>(
+          'tool_result',
+          {
+            isError: false,
+            content: [{ type: 'text', text: 'done' }],
+            ...result,
+          },
+          ctx,
+        )
+      )?.content
+        .slice(1)
+        .flatMap(({ text }) => text.split('\n\n'))
+        .map((text) => JSON.parse(text));
+    const write = async (toolCallId: string, name: string, content: string) => {
+      await harness.emit(
+        'tool_call',
+        { toolName: 'write', toolCallId, input: { path: `src/${name}` } },
+        ctx,
+      );
+      fs.writeFileSync(file(name), content);
+      return notes({
+        toolName: 'write',
+        toolCallId,
+        input: { path: `src/${name}` },
+      });
+    };
+
+    fs.writeFileSync(file('a.css'), 'a {}\n');
+    expect(await write('w1', 'a.css', 'b {}\n')).toEqual([
+      ['Write', 'update', true, 'a {}\n', 'b {}\n'],
+    ]);
+    expect(await write('w2', 'new.css', 'n {}\n')).toEqual([
+      ['Write', 'create', true, null, 'n {}\n'],
+    ]);
+    // The engine ignores larger files, so the event goes without them.
+    fs.writeFileSync(file('big.css'), 'x'.repeat(512 * 1024 + 1));
+    expect(await write('w3', 'big.css', 'y {}\n')).toEqual([['Write']]);
+
+    fs.writeFileSync(file('a.css'), 'c {}\n');
+    fs.writeFileSync(file('b.css'), 'e {}\n');
+    fs.writeFileSync(file('p.css'), 'q {}\n');
+    expect(
+      await notes({
+        toolName: 'edit',
+        input: {},
+        details: {
+          perFileResults: [
+            { path: 'src/a.css', oldText: 'b {}\n', newText: 'c {}\n' },
+            { path: 'src/b.css', op: 'create', newText: 'e {}\n' },
+            // OMP pruned the first of two snapshots of one file; the second starts from the first's result.
+            { path: 'src/p.css', snapshotsPruned: true },
+            { path: 'src/p.css', oldText: 'p2 {}\n', newText: 'q {}\n' },
+            { path: 'src/failed.css', isError: true, errorText: 'stale tag' },
+          ],
+        },
+      }),
+    ).toEqual([
+      ['Write', 'update', true, 'b {}\n', 'c {}\n'],
+      ['Write', 'create', true, null, 'e {}\n'],
+      ['Edit'],
+    ]);
+    expect(
+      await notes({
+        toolName: 'edit',
+        input: {},
+        details: {
+          path: file('a.css'),
+          oldText: 'x'.repeat(512 * 1024 + 1),
+          newText: 'c {}\n',
+        },
+      }),
+    ).toEqual([['Edit']]);
+  });
+
   test('context in an OMP shell passes on the usage-data notice once, until the user config holds a choice', async () => {
     // The extension's own process has no CI; the agent's shell had CI=true, so its context run printed no notice.
     vi.stubEnv('CI', '');

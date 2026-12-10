@@ -46,6 +46,8 @@ export default function impeccableExtension(pi: ExtensionAPI) {
   const pinnedCommandNames = new Set<string>();
   let designHookContinuing = false;
   const servedPages = new Map<string, Promise<string>>();
+  // Each pending write call's file text before the call, by tool call id, for the design hook.
+  const writtenBefore = new Map<string, string | null | undefined>();
   let exportedBrowserForce = false;
 
   pi.on('resources_discover', (event) => {
@@ -119,6 +121,12 @@ export default function impeccableExtension(pi: ExtensionAPI) {
   });
 
   pi.on('tool_call', (event, ctx) => {
+    if (event.toolName === 'write') {
+      const { path } = event.input;
+      if (typeof path === 'string' && designHookActive(ctx.cwd))
+        writtenBefore.set(event.toolCallId, fileBefore(resolve(ctx.cwd, path)));
+      return;
+    }
     if (event.toolName !== 'bash') return;
     const { command } = event.input;
     if (typeof command !== 'string') return;
@@ -162,6 +170,8 @@ export default function impeccableExtension(pi: ExtensionAPI) {
 
   // Upstream's design hook, driven from OMP tool and agent events instead of a harness manifest.
   pi.on('tool_result', async (event, ctx) => {
+    const written = writtenBefore.get(event.toolCallId);
+    writtenBefore.delete(event.toolCallId);
     if (event.isError) return;
     if (event.toolName === 'bash') {
       const { command } = event.input;
@@ -186,15 +196,16 @@ export default function impeccableExtension(pi: ExtensionAPI) {
     const skillRoot = designHookActive(ctx.cwd);
     if (!skillRoot) return;
     const notes: string[] = [];
-    for (const file of changedFiles(ctx.cwd, event.input, event.details)) {
+    for (const [file, before] of changedFiles(
+      ctx.cwd,
+      event.input,
+      event.details,
+      written,
+    )) {
       const note = await runDesignHook(
         skillRoot,
         ctx,
-        {
-          hook_event_name: 'PostToolUse',
-          tool_name: event.toolName === 'edit' ? 'Edit' : 'Write',
-          tool_input: { file_path: file },
-        },
+        postToolUseEvent(file, before, event.toolName),
         EDIT_HOOK_TIMEOUT_MS,
       );
       if (note) notes.push(note);
@@ -207,6 +218,7 @@ export default function impeccableExtension(pi: ExtensionAPI) {
 
   pi.on('agent_end', async (event, ctx) => {
     if (event.willContinue) return;
+    writtenBefore.clear();
     const skillRoot = designHookActive(ctx.cwd);
     if (!skillRoot) return;
     // Mirrors Claude's stop_hook_active: the turn a Stop pass started cannot start another.
@@ -1450,6 +1462,8 @@ function unpinCommand(
 // Same budgets as upstream's manifests and Hermes plugin: 5 s per edit, 30 s for the Stop deep pass.
 const EDIT_HOOK_TIMEOUT_MS = 5_000;
 const STOP_HOOK_TIMEOUT_MS = 30_000;
+// Engine 0.1.40 reports only the findings an edit introduced when the event carries the file's text from before it, up to this size.
+const EDIT_SCOPE_MAX_BYTES = 512 * 1024;
 
 // The summary lines `impeccable hooks on|status` print when no harness manifest is wired.
 const HOOKS_NOT_WIRED = /No design harness is wired|not wired in any harness/;
@@ -1498,26 +1512,87 @@ function designHookActive(cwd: string) {
   return skillRoot;
 }
 
+// Each file the call changed, with its text before the call: null when the call created it, undefined when unknown.
 function changedFiles(
   cwd: string,
   input: Record<string, unknown>,
   details: unknown,
+  written: string | null | undefined,
 ) {
-  const files = new Set<string>();
-  const add = (value: unknown) => {
-    if (typeof value === 'string' && value) files.add(resolve(cwd, value));
+  const files = new Map<string, string | null | undefined>();
+  // A file's first snapshot holds its text before the call; a later one for the same file holds a step in between.
+  const add = (path: unknown, before: string | null | undefined) => {
+    if (typeof path !== 'string' || !path) return;
+    const file = resolve(cwd, path);
+    if (!files.has(file)) files.set(file, before);
   };
-  add(input.path);
   if (details && typeof details === 'object') {
-    const { path, perFileResults } = details as {
-      path?: unknown;
+    const { perFileResults, ...single } = details as EditSnapshot & {
       perFileResults?: unknown;
     };
-    add(path);
+    add(single.path, editedBefore(single));
     if (Array.isArray(perFileResults))
-      for (const entry of perFileResults) add(entry?.path);
+      for (const entry of perFileResults as EditSnapshot[])
+        if (entry?.isError !== true) add(entry?.path, editedBefore(entry));
   }
-  return [...files];
+  add(input.path, written);
+  return files;
+}
+
+// The edit tool's snapshot of one file: oldText is its text before the edit, absent for a created file or a pruned snapshot.
+type EditSnapshot = {
+  path?: unknown;
+  op?: unknown;
+  oldText?: unknown;
+  isError?: unknown;
+};
+
+function editedBefore({ op, oldText }: EditSnapshot) {
+  if (typeof oldText === 'string')
+    return Buffer.byteLength(oldText) <= EDIT_SCOPE_MAX_BYTES
+      ? oldText
+      : undefined;
+  return op === 'create' ? null : undefined;
+}
+
+function fileBefore(file: string) {
+  return existsSync(file) ? scopeText(file) : null;
+}
+
+function scopeText(file: string) {
+  try {
+    const bytes = readFileSync(file);
+    return bytes.length <= EDIT_SCOPE_MAX_BYTES
+      ? bytes.toString('utf8')
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// With the text before and after, the event takes the shape of Claude's Write response, which the engine diffs.
+function postToolUseEvent(
+  file: string,
+  before: string | null | undefined,
+  toolName: string,
+) {
+  const event = {
+    hook_event_name: 'PostToolUse',
+    tool_name: toolName === 'edit' ? 'Edit' : 'Write',
+    tool_input: { file_path: file },
+  };
+  const after = before === undefined ? undefined : scopeText(file);
+  if (after === undefined) return event;
+  return {
+    ...event,
+    tool_name: 'Write',
+    tool_response: {
+      filePath: file,
+      type: before === null ? 'create' : 'update',
+      content: after,
+      originalFile: before,
+    },
+  };
 }
 
 async function runDesignHook(
