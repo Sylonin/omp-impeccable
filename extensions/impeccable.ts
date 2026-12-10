@@ -1,4 +1,5 @@
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   cpSync,
   existsSync,
@@ -816,12 +817,7 @@ async function installOrUpdate(
 ) {
   // Install and update replace the whole folder, as upstream does, which would delete a project's own patched engine.
   if (existsSync(join(projectOmpSkillRoot(ctx.cwd), 'patches')))
-    return notifyOrDisplay(
-      pi,
-      ctx,
-      `/impeccable ${action} stopped: .omp/skills/impeccable holds a patches folder, so this project runs its own patched engine. ${action === 'install' ? 'Installing' : 'Updating'} would replace the folder with the stock skill and delete that engine. Update it the way the project documents. To switch to the stock skill anyway, delete .omp/skills/impeccable/patches first.`,
-      'error',
-    );
+    return installPatched(pi, live, ctx, action, args);
   showTransientStatus(ctx, `${action} started`);
   const previousVersion = skillVersion(projectOmpSkillRoot(ctx.cwd));
   const installed = await installProjectOmpSkill(
@@ -873,6 +869,314 @@ async function doctorReport(
     ? "\n\nNext step: run /impeccable doctor. It checks this project's setup against the version you just installed and offers the fixes."
     : '';
   return `${report}${next}`;
+}
+
+// A project whose engine carries patches names, in patches/fork.json, the GitHub repo whose releases build it. The
+// release `patched-v<version>-<n>` (the highest n wins) holds the engine as `impeccable-<os>-<arch>`, the engine's
+// .sha256 and the patch files. The patches change only the engine, so the stock install supplies the skill.
+async function installPatched(
+  pi: ExtensionAPI,
+  live: LiveState,
+  ctx: ExtensionContext,
+  action: 'install' | 'update',
+  args: string[],
+) {
+  const skillRoot = projectOmpSkillRoot(ctx.cwd);
+  const fork = readFork(skillRoot);
+  if (!fork)
+    return notifyOrDisplay(
+      pi,
+      ctx,
+      `/impeccable ${action} stopped: .omp/skills/impeccable holds a patches folder, so this project runs a patched engine, but patches/fork.json does not name the GitHub repo whose releases build it. Write {"repo": "<owner>/<name>"} there and run it again. To switch to the stock skill instead, delete .omp/skills/impeccable/patches.`,
+      'error',
+    );
+  const followed = followChannel(args);
+  if ('error' in followed)
+    return notifyOrDisplay(pi, ctx, followed.error, 'error');
+  const { channel, note } = followed;
+  const from = skillVersion(skillRoot);
+  const said = (text: string) => [note, text].filter(Boolean).join(' ');
+  const stopped = (text: string) =>
+    said(from ? `${text} This project stays on ${from}.` : text);
+  const staging = mkdtempSync(join(tmpdir(), 'omp-impeccable-engine-'));
+  showTransientStatus(ctx, `${action} started`);
+  try {
+    const to = await channelVersion(channel);
+    const release = await forkRelease(fork.repo, to);
+    const current =
+      from !== undefined &&
+      (compareVersions(from, to) > 0 ||
+        (from === to && (!release || release.tag_name === fork.release)));
+    if (action === 'update' && current)
+      return notifyOrDisplay(
+        pi,
+        ctx,
+        said(
+          `Nothing to update: this project's patched Impeccable is ${from}${fork.release ? ` (${fork.release})` : ''}, and the newest ${channel} release is ${to}.`,
+        ),
+      );
+    if (!release)
+      return notifyOrDisplay(
+        pi,
+        ctx,
+        stopped(
+          `${fork.repo} has no patched build of Impeccable ${to} yet: no release is tagged patched-v${to}-<n>. Its workflow publishes one once the patches apply to ${to}, and opens an issue when they do not: https://github.com/${fork.repo}/issues.`,
+        ),
+        'error',
+      );
+    const engine = await fetchEngine(fork.repo, release, staging);
+    if ('error' in engine)
+      return notifyOrDisplay(pi, ctx, stopped(engine.error), 'error');
+    // Without a flag the CLI resolves the channel as followChannel did, and saves nothing.
+    const installed = await installProjectOmpSkill(
+      ctx.cwd,
+      option(args, 'channel'),
+      (staged) => {
+        const version = skillVersion(staged);
+        if (version !== to)
+          return `The ${channel} release moved from ${to} to ${version ?? 'an unknown version'} during the ${action}. Run /impeccable ${action} again.`;
+        const pinned = pinnedEngine(staged);
+        if (pinned !== engine.version)
+          return `The engine in ${fork.repo}'s release ${release.tag_name} is ${engine.version}, but Impeccable ${to} pins engine ${pinned ?? 'none'}.`;
+        const bin = join(staged, 'scripts', 'bin', engine.platform);
+        mkdirSync(bin, { recursive: true });
+        cpSync(engine.path, join(bin, engine.file));
+        const patches = join(staged, 'patches');
+        mkdirSync(patches);
+        for (const patch of engine.patches)
+          writeFileSync(join(patches, patch.name), patch.bytes);
+        const record: ForkRecord = {
+          repo: fork.repo,
+          release: release.tag_name,
+          engine: engine.version,
+          sha256: engine.sha256,
+        };
+        writeFileSync(
+          join(patches, 'fork.json'),
+          `${JSON.stringify(record, null, 2)}\n`,
+        );
+        return undefined;
+      },
+    );
+    if (installed.refused)
+      return notifyOrDisplay(pi, ctx, stopped(installed.refused), 'error');
+    if (installed.result.code !== 0 || !installed.skillRoot)
+      return notifyOrDisplay(
+        pi,
+        ctx,
+        stopped(
+          installed.result.code !== 0
+            ? installed.result.stderr ||
+                installed.result.stdout ||
+                `impeccable ${action} failed.`
+            : '.omp/skills/impeccable was not found after staging the upstream install.',
+        ),
+        'error',
+      );
+    const done = said(
+      `Impeccable ${action} complete: ${to}, with engine ${engine.version} from ${fork.repo}'s release ${release.tag_name}.`,
+    );
+    const report =
+      action === 'update'
+        ? await doctorReport(ctx, installed.skillRoot, to !== from)
+        : undefined;
+    if (report) display(pi, `${done}\n\n${report}`, { title: 'Update' });
+    else notifyOrDisplay(pi, ctx, done, 'info');
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    notifyOrDisplay(
+      pi,
+      ctx,
+      stopped(`/impeccable ${action} failed: ${reason}.`),
+      'error',
+    );
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+    clearTransientStatus(ctx);
+    if (live.active) renderIndicator(live, ctx);
+    else stopIndicator(live, ctx);
+  }
+}
+
+function readFork(skillRoot: string): ForkRecord | undefined {
+  try {
+    const fork = JSON.parse(
+      readFileSync(join(skillRoot, 'patches', 'fork.json'), 'utf8'),
+    ) as Partial<ForkRecord>;
+    if (typeof fork.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(fork.repo))
+      return undefined;
+    return {
+      repo: fork.repo,
+      release: typeof fork.release === 'string' ? fork.release : undefined,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+async function forkRelease(repo: string, version: string) {
+  const api = (
+    process.env.OMP_IMPECCABLE_GITHUB_API || 'https://api.github.com'
+  ).replace(/\/+$/, '');
+  const response = await fetch(`${api}/repos/${repo}/releases?per_page=100`, {
+    headers: githubHeaders,
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok)
+    throw new Error(
+      `GitHub answered HTTP ${response.status} for ${repo}'s releases`,
+    );
+  const tag = new RegExp(
+    `^patched-v${version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-(\\d+)$`,
+  );
+  let newest: { build: number; release: GithubRelease } | undefined;
+  for (const release of (await response.json()) as GithubRelease[]) {
+    const build = Number(tag.exec(release.tag_name)?.[1]);
+    if (release.draft || !build) continue;
+    if (!newest || build > newest.build) newest = { build, release };
+  }
+  return newest?.release;
+}
+
+// Downloads the release's engine for this machine and its patches, and checks the engine against its .sha256 and
+// its own `engine-probe`.
+async function fetchEngine(
+  repo: string,
+  release: GithubRelease,
+  staging: string,
+): Promise<FetchedEngine | { error: string }> {
+  const windows = process.platform === 'win32';
+  // The launcher's bin/<os>-<arch> folder names, and upstream's engine asset names.
+  const platform = `${windows ? 'windows' : process.platform}-${process.arch}`;
+  const file = windows ? 'impeccable.exe' : 'impeccable';
+  const name = `impeccable-${platform}${windows ? '.exe' : ''}`;
+  const asset = (wanted: string) =>
+    release.assets.find((candidate) => candidate.name === wanted);
+  const binary = asset(name);
+  const sum = asset(`${name}.sha256`);
+  if (!binary || !sum)
+    return {
+      error: `${repo}'s release ${release.tag_name} has no engine for ${platform}.`,
+    };
+  const bytes = await download(binary.browser_download_url);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const published = /^[0-9a-f]{64}\b/i
+    .exec(
+      new TextDecoder().decode(await download(sum.browser_download_url)),
+    )?.[0]
+    ?.toLowerCase();
+  if (sha256 !== published)
+    return {
+      error: `The engine in ${repo}'s release ${release.tag_name} does not match its published sha256.`,
+    };
+  const path = join(staging, file);
+  writeFileSync(path, bytes, { mode: 0o755 });
+  const probe = await runProcess(path, ['engine-probe'], staging);
+  const version = /^impeccable-engine (\S+)$/m.exec(probe.stdout)?.[1];
+  if (probe.code !== 0 || !version)
+    return {
+      error: `The engine in ${repo}'s release ${release.tag_name} does not run on this machine: ${(probe.stderr || probe.stdout).trim() || `exit ${probe.code}`}.`,
+    };
+  const patches = await Promise.all(
+    release.assets
+      .filter((candidate) => candidate.name.endsWith('.patch'))
+      .map(async (patch) => ({
+        name: patch.name,
+        bytes: await download(patch.browser_download_url),
+      })),
+  );
+  return { path, file, platform, version, sha256, patches };
+}
+
+async function download(url: string) {
+  const response = await fetch(url, {
+    headers: githubHeaders,
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!response.ok)
+    throw new Error(`GitHub answered HTTP ${response.status} for ${url}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+// scripts/VERSION: the engine version the skill's launcher accepts from bin/<os>-<arch>/impeccable.
+function pinnedEngine(skillRoot: string) {
+  try {
+    return (
+      readFileSync(join(skillRoot, 'scripts', 'VERSION'), 'utf8').trim() ||
+      undefined
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+type Channel = 'stable' | 'beta';
+
+// Upstream `apply_channel_flag` and `channel::resolve`: `--channel stable|beta` is saved in ~/.impeccable/config.json
+// and followed from then on; without it IMPECCABLE_CHANNEL decides (anything but beta is stable), then the saved one.
+function followChannel(
+  tokens: string[],
+): { channel: Channel; note?: string } | { error: string } {
+  if (
+    !tokens.some(
+      (token) => token === '--channel' || token.startsWith('--channel='),
+    )
+  ) {
+    const named = process.env.IMPECCABLE_CHANNEL || readUserConfig().channel;
+    return { channel: named === 'beta' ? 'beta' : 'stable' };
+  }
+  const channel = option(tokens, 'channel');
+  if (channel !== 'stable' && channel !== 'beta')
+    return {
+      error: `Unknown channel: ${channel ?? ''}. Use --channel stable or --channel beta.`,
+    };
+  const config = readUserConfig();
+  if (config.channel !== channel) {
+    mkdirSync(dirname(userConfigFile()), { recursive: true });
+    writeFileSync(
+      userConfigFile(),
+      `${JSON.stringify({ ...config, channel }, null, 2)}\n`,
+    );
+  }
+  return {
+    channel,
+    note:
+      channel === 'beta'
+        ? 'Following the beta channel: every release, before it reaches stable. Switch back with --channel stable.'
+        : 'Following the stable channel.',
+  };
+}
+
+// Upstream `channel::version_field`: `/api/version` names the stable release `skills`, the beta one `beta`.
+async function channelVersion(channel: Channel) {
+  const host = (
+    process.env.IMPECCABLE_UPDATE_HOST || 'https://impeccable.style'
+  ).replace(/\/+$/, '');
+  const response = await fetch(`${host}/api/version`, {
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok)
+    throw new Error(`${host}/api/version answered HTTP ${response.status}`);
+  const versions = (await response.json()) as {
+    skills?: unknown;
+    beta?: unknown;
+  };
+  const version =
+    channel === 'beta' && versions.beta ? versions.beta : versions.skills;
+  if (typeof version !== 'string' || !version)
+    throw new Error(`${host}/api/version names no ${channel} release`);
+  return version;
+}
+
+function compareVersions(a: string, b: string) {
+  const parts = (version: string) =>
+    version.split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const difference = (x[i] ?? 0) - (y[i] ?? 0);
+    if (difference) return difference;
+  }
+  return 0;
 }
 
 function skillVersion(skillRoot: string) {
@@ -1647,11 +1951,22 @@ async function telemetryNotice(command: unknown, output: string, cwd: string) {
 
 // Upstream `telemetry::choice_recorded`: a `telemetry` answer in ~/.impeccable/config.json.
 function telemetryChoiceRecorded() {
-  const file = join(homedir(), '.impeccable', 'config.json');
+  return typeof readUserConfig().telemetry === 'boolean';
+}
+
+// Upstream's user config, shared by every project on this machine.
+function userConfigFile() {
+  return join(homedir(), '.impeccable', 'config.json');
+}
+
+function readUserConfig(): Record<string, unknown> {
+  const file = userConfigFile();
   const config = existsSync(file)
-    ? (parseJson(readFileSync(file, 'utf8')) as { telemetry?: unknown } | null)
+    ? parseJson(readFileSync(file, 'utf8'))
     : null;
-  return typeof config?.telemetry === 'boolean';
+  return config && typeof config === 'object' && !Array.isArray(config)
+    ? (config as Record<string, unknown>)
+    : {};
 }
 
 // Upstream `hooks on` and `hooks status` read only harness manifests, so in OMP they report the hook as
@@ -1961,7 +2276,12 @@ function ensureProjectOmpSkill(cwd: string) {
   return migrated;
 }
 
-async function installProjectOmpSkill(cwd: string, channel?: string) {
+// `prepare` may add to the staged copy before it replaces the project's, or refuse it with a reason.
+async function installProjectOmpSkill(
+  cwd: string,
+  channel?: string,
+  prepare?: (staged: string) => string | undefined,
+) {
   const stagingRoot = mkdtempSync(join(tmpdir(), 'omp-impeccable-install-'));
   try {
     mkdirSync(join(stagingRoot, '.git'));
@@ -1980,11 +2300,11 @@ async function installProjectOmpSkill(cwd: string, channel?: string) {
       120_000,
     );
     if (result.code !== 0) return { result, skillRoot: undefined };
+    const staged = join(stagingRoot, '.omp', 'skills', 'impeccable');
+    const refused = isSkillRoot(staged) ? prepare?.(staged) : undefined;
+    if (refused) return { result, skillRoot: undefined, refused };
     // OMP skips .claude/agents, so the Claude build only supplies the shipped subagents.
-    const skillRoot = replaceProjectOmpSkill(
-      join(stagingRoot, '.omp', 'skills', 'impeccable'),
-      cwd,
-    );
+    const skillRoot = replaceProjectOmpSkill(staged, cwd);
     if (skillRoot)
       replaceProjectOmpAgents(join(stagingRoot, '.claude', 'agents'), cwd);
     return { result, skillRoot };
@@ -2218,6 +2538,8 @@ function projectRoot(cwd: string) {
 
 // The package has no main entry, only a bin, so `require.resolve('impeccable')` always throws: resolve its manifest.
 function resolveImpeccableCli() {
+  // Tests run a stand-in CLI.
+  if (process.env.OMP_IMPECCABLE_CLI) return process.env.OMP_IMPECCABLE_CLI;
   try {
     const manifest = require.resolve('impeccable/package.json');
     const { bin } = JSON.parse(readFileSync(manifest, 'utf8')) as {
@@ -2351,6 +2673,34 @@ function asLiveEvent(value: unknown): LiveEventData | undefined {
 const require = createRequire(import.meta.url);
 
 type Delivery = 'steer' | 'followUp' | 'aside';
+
+// patches/fork.json: the user writes `repo`; an install records the release, the engine and its sha256.
+type ForkRecord = {
+  repo: string;
+  release?: string;
+  engine?: string;
+  sha256?: string;
+};
+
+type GithubRelease = {
+  tag_name: string;
+  draft?: boolean;
+  assets: { name: string; browser_download_url: string }[];
+};
+
+type FetchedEngine = {
+  path: string;
+  file: string;
+  platform: string;
+  version: string;
+  sha256: string;
+  patches: { name: string; bytes: Uint8Array }[];
+};
+
+const githubHeaders = {
+  accept: 'application/vnd.github+json',
+  'user-agent': 'omp-impeccable',
+};
 
 type LiveState = {
   active: boolean;

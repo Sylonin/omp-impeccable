@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -379,38 +380,212 @@ Existing /audit command
     );
   });
 
-  test('install and update leave a skill with project patches untouched', async () => {
-    const { project, skillRoot } = makeProject();
-    const patch = path.join(skillRoot, 'patches', '0001-fix.patch');
-    const engine = path.join(skillRoot, 'scripts', 'bin', 'impeccable');
-    fs.mkdirSync(path.dirname(patch), { recursive: true });
-    fs.writeFileSync(patch, 'patch\n');
-    fs.mkdirSync(path.dirname(engine), { recursive: true });
-    fs.writeFileSync(engine, 'patched engine\n');
+  test('install and update in a patched project stop without patches/fork.json and touch nothing', async () => {
+    const { project, skillRoot, config, cliArgs } = await patchedProject({
+      fork: null,
+    });
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+
+    await runCommand(harness, 'install --channel=beta', ctx);
+    await runCommand(harness, 'update', ctx);
+
+    expect(ctx.ui.notifications).toEqual(
+      ['install', 'update'].map((action) => ({
+        message: expect.stringMatching(
+          new RegExp(
+            `^/impeccable ${action} stopped: .*patches/fork\\.json does not name the GitHub repo`,
+          ),
+        ),
+        type: 'error',
+      })),
+    );
+    expect(ctx.ui.statuses).toEqual([]);
+    expect(fs.existsSync(config)).toBe(false);
+    expect(fs.existsSync(cliArgs)).toBe(false);
+    expect(fs.readdirSync(path.join(skillRoot, 'patches'))).toEqual([
+      '0001-fix.patch',
+    ]);
+  });
+
+  test('update installs the stock skill for the channel with the newest patched engine the fork published for it', async () => {
+    const { project, skillRoot, config, cliArgs } = await patchedProject({
+      releases: [
+        engineRelease('patched-v4.13.6-1', { patch: 'first build\n' }),
+        engineRelease('patched-v4.13.6-2'),
+        engineRelease('patched-v4.13.6-3', { draft: true, patch: 'draft\n' }),
+        engineRelease('patched-v4.13.60-9', { patch: 'other release\n' }),
+      ],
+    });
+    fs.mkdirSync(path.dirname(config));
+    fs.writeFileSync(config, '{"telemetry": true}\n');
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+
+    await runCommand(harness, 'update --channel=beta', ctx);
+
+    expect(JSON.parse(fs.readFileSync(config, 'utf8'))).toEqual({
+      telemetry: true,
+      channel: 'beta',
+    });
+    expect(fs.readFileSync(cliArgs, 'utf8').split('\n')).toContain(
+      '--channel=beta',
+    );
+    expect(fs.readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8')).toContain(
+      'version: 4.13.6',
+    );
+    const engine = path.join(
+      skillRoot,
+      'scripts',
+      'bin',
+      enginePlatform,
+      'impeccable',
+    );
+    expect(fs.readFileSync(engine, 'utf8')).toBe(fakeEngine);
+    expect(fs.statSync(engine).mode & 0o111).not.toBe(0);
+    const patches = path.join(skillRoot, 'patches');
+    expect(fs.readdirSync(patches).sort()).toEqual([
+      '0001-new.patch',
+      'fork.json',
+    ]);
+    expect(fs.readFileSync(path.join(patches, '0001-new.patch'), 'utf8')).toBe(
+      'new patch\n',
+    );
+    expect(
+      JSON.parse(fs.readFileSync(path.join(patches, 'fork.json'), 'utf8')),
+    ).toEqual({
+      repo: 'acme/impeccable',
+      release: 'patched-v4.13.6-2',
+      engine: '0.1.40',
+      sha256: sha256(fakeEngine),
+    });
+    // One message: the outcome with the doctor's report.
+    expect(ctx.ui.notifications).toEqual([]);
+    expect(harness.messages.at(-1)?.message.content).toMatch(
+      /^Following the beta channel: .* Impeccable update complete: 4\.13\.6, with engine 0\.1\.40 from acme\/impeccable's release patched-v4\.13\.6-2\.\n\ndoctor: all good/,
+    );
+    expect(ctx.ui.statuses.at(-1)?.value).toBeUndefined();
+  });
+
+  test('a patched update changes nothing when the engine fails its sha256 or does not run, or the fork has no build of the release', async () => {
+    const { project, skillRoot, home, releases, cliArgs } =
+      await patchedProject({
+        releases: [
+          engineRelease('patched-v4.13.6-1', { sha256: '0'.repeat(64) }),
+        ],
+      });
+    vi.stubEnv('IMPECCABLE_CHANNEL', 'beta');
     const harness = loadExtension();
     const ctx = makeContext(project);
 
     await runCommand(harness, 'update', ctx);
-    await runCommand(harness, 'install --channel=beta', ctx);
+    releases[0] = engineRelease('patched-v4.13.6-1', {
+      engine: '#!/bin/sh\nexit 3\n',
+    });
+    await runCommand(harness, 'update', ctx);
+    releases.length = 0;
+    await runCommand(harness, 'update', ctx);
 
     expect(ctx.ui.notifications).toEqual([
       {
-        message: expect.stringMatching(
-          /^\/impeccable update stopped: .*holds a patches folder/,
-        ),
+        message:
+          "The engine in acme/impeccable's release patched-v4.13.6-1 does not match its published sha256. This project stays on 4.13.4.",
         type: 'error',
       },
       {
-        message: expect.stringMatching(
-          /^\/impeccable install stopped: .*Installing would replace/,
-        ),
+        message:
+          "The engine in acme/impeccable's release patched-v4.13.6-1 does not run on this machine: exit 3. This project stays on 4.13.4.",
+        type: 'error',
+      },
+      {
+        message:
+          'acme/impeccable has no patched build of Impeccable 4.13.6 yet: no release is tagged patched-v4.13.6-<n>. Its workflow publishes one once the patches apply to 4.13.6, and opens an issue when they do not: https://github.com/acme/impeccable/issues. This project stays on 4.13.4.',
         type: 'error',
       },
     ]);
-    // Refused before the download starts.
-    expect(ctx.ui.statuses).toEqual([]);
-    expect(fs.readFileSync(patch, 'utf8')).toBe('patch\n');
-    expect(fs.readFileSync(engine, 'utf8')).toBe('patched engine\n');
+    expect(fs.existsSync(cliArgs)).toBe(false);
+    expect(fs.readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8')).toContain(
+      'version: 4.13.4',
+    );
+    expect(fs.readdirSync(path.join(skillRoot, 'patches')).sort()).toEqual([
+      '0001-fix.patch',
+      'fork.json',
+    ]);
+    expect(fs.existsSync(path.join(skillRoot, 'scripts', 'bin'))).toBe(false);
+    expect(
+      fs.readdirSync(home).filter((name) => name.startsWith('omp-impeccable')),
+    ).toEqual([]);
+  });
+
+  test('a patched update skips the build the project has, takes a rebuild of the same release, and refuses an unknown channel', async () => {
+    const { project, skillRoot, releases } = await patchedProject({
+      from: '4.13.6',
+      fork: '{"repo": "acme/impeccable", "release": "patched-v4.13.6-1"}',
+      releases: [engineRelease('patched-v4.13.6-1')],
+    });
+    vi.stubEnv('IMPECCABLE_CHANNEL', 'beta');
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+
+    await runCommand(harness, 'update', ctx);
+    await runCommand(harness, 'update --channel=nightly', ctx);
+    releases.push(engineRelease('patched-v4.13.6-2', { patch: 'rebuilt\n' }));
+    await runCommand(harness, 'update', ctx);
+
+    expect(ctx.ui.notifications).toEqual([
+      {
+        message:
+          "Nothing to update: this project's patched Impeccable is 4.13.6 (patched-v4.13.6-1), and the newest beta release is 4.13.6.",
+        type: 'info',
+      },
+      {
+        message:
+          'Unknown channel: nightly. Use --channel stable or --channel beta.',
+        type: 'error',
+      },
+    ]);
+    expect(harness.messages.at(-1)?.message.content).toMatch(
+      /^Impeccable update complete: 4\.13\.6, with engine 0\.1\.40 from acme\/impeccable's release patched-v4\.13\.6-2\./,
+    );
+    expect(
+      fs.readFileSync(
+        path.join(skillRoot, 'patches', '0001-new.patch'),
+        'utf8',
+      ),
+    ).toBe('rebuilt\n');
+  });
+
+  test('a patched install refuses an engine the staged release does not pin, or a release that moved, before it touches the project', async () => {
+    const { project, skillRoot, cliArgs } = await patchedProject({
+      releases: [engineRelease('patched-v4.13.6-1')],
+    });
+    vi.stubEnv('IMPECCABLE_CHANNEL', 'beta');
+    vi.stubEnv('FAKE_ENGINE_PIN', '0.1.41');
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+
+    await runCommand(harness, 'install', ctx);
+    vi.stubEnv('FAKE_ENGINE_PIN', '0.1.40');
+    vi.stubEnv('FAKE_SKILL_VERSION', '4.13.7');
+    await runCommand(harness, 'install', ctx);
+
+    expect(ctx.ui.notifications).toEqual([
+      {
+        message:
+          "The engine in acme/impeccable's release patched-v4.13.6-1 is 0.1.40, but Impeccable 4.13.6 pins engine 0.1.41. This project stays on 4.13.4.",
+        type: 'error',
+      },
+      {
+        message:
+          'The beta release moved from 4.13.6 to 4.13.7 during the install. Run /impeccable install again. This project stays on 4.13.4.',
+        type: 'error',
+      },
+    ]);
+    expect(fs.existsSync(cliArgs)).toBe(true);
+    expect(fs.readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8')).toContain(
+      'version: 4.13.4',
+    );
+    expect(fs.existsSync(path.join(skillRoot, 'scripts', 'bin'))).toBe(false);
   });
 
   test('free-form requests and a bare /impeccable go to the skill instead of warning', async () => {
@@ -2202,6 +2377,135 @@ function makeProject(verbs: Record<string, string> = {}): ProjectFixture {
   }
   onTestFinished(() => fs.rmSync(project, { recursive: true, force: true }));
   return { project, skillRoot };
+}
+
+type FakeRelease = {
+  tag: string;
+  draft?: boolean;
+  assets: Record<string, string>;
+};
+
+const fakeEngine = '#!/bin/sh\necho "impeccable-engine 0.1.40"\n';
+const enginePlatform = `${process.platform}-${process.arch}`;
+
+function sha256(text: string) {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+// A fork release of an engine for this machine (fakeEngine unless given), with one patch.
+function engineRelease(
+  tag: string,
+  {
+    draft,
+    patch = 'new patch\n',
+    engine = fakeEngine,
+    sha256: sum = sha256(engine),
+  }: { draft?: boolean; patch?: string; engine?: string; sha256?: string } = {},
+): FakeRelease {
+  const name = `impeccable-${enginePlatform}`;
+  return {
+    tag,
+    draft,
+    assets: {
+      [name]: engine,
+      [`${name}.sha256`]: `${sum}  ${name}\n`,
+      '0001-new.patch': patch,
+    },
+  };
+}
+
+// makeProject at skill `from` with engine patches; `fork` is patches/fork.json, null for none. One local server answers
+// /api/version (stable 4.13.2, beta 4.13.6) and the releases of acme/impeccable with their assets. HOME and TMPDIR
+// are scratch, and the CLI is a stand-in that records its arguments in cli-args and stages skill FAKE_SKILL_VERSION
+// (4.13.6) pinning engine FAKE_ENGINE_PIN (0.1.40), whose launcher answers every verb with `doctor: all good`.
+async function patchedProject({
+  from = '4.13.4',
+  fork = '{"repo": "acme/impeccable"}',
+  releases = [],
+}: {
+  from?: string;
+  fork?: string | null;
+  releases?: FakeRelease[];
+} = {}) {
+  const { project, skillRoot } = makeProject();
+  fs.writeFileSync(
+    path.join(skillRoot, 'SKILL.md'),
+    `---\nname: impeccable\nversion: ${from}\n---\n`,
+  );
+  const patches = path.join(skillRoot, 'patches');
+  fs.mkdirSync(patches);
+  fs.writeFileSync(path.join(patches, '0001-fix.patch'), 'patch\n');
+  if (fork !== null) fs.writeFileSync(path.join(patches, 'fork.json'), fork);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omp-impeccable-home-'));
+  const cli = path.join(home, 'cli.mjs');
+  fs.writeFileSync(
+    cli,
+    `import fs from 'node:fs';
+import path from 'node:path';
+fs.writeFileSync(path.join(process.env.HOME, 'cli-args'), process.argv.slice(2).join('\\n'));
+const skill = path.join(process.cwd(), '.omp', 'skills', 'impeccable');
+fs.mkdirSync(path.join(skill, 'scripts'), { recursive: true });
+fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\\nname: impeccable\\nversion: ' + process.env.FAKE_SKILL_VERSION + '\\n---\\n');
+fs.writeFileSync(path.join(skill, 'scripts', 'VERSION'), process.env.FAKE_ENGINE_PIN + '\\n');
+fs.writeFileSync(path.join(skill, 'scripts', 'impeccable'), '#!/bin/sh\\necho "doctor: all good"\\n', { mode: 0o755 });
+`,
+  );
+  let base = '';
+  const server = http.createServer((req, res) => {
+    const send = (status: number, body: string) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(body);
+    };
+    if (req.url === '/api/version')
+      return send(200, JSON.stringify({ skills: '4.13.2', beta: '4.13.6' }));
+    if (req.url === '/repos/acme/impeccable/releases?per_page=100')
+      return send(
+        200,
+        JSON.stringify(
+          releases.map((release) => ({
+            tag_name: release.tag,
+            draft: release.draft ?? false,
+            assets: Object.keys(release.assets).map((name) => ({
+              name,
+              browser_download_url: `${base}/assets/${release.tag}/${name}`,
+            })),
+          })),
+        ),
+      );
+    const [, tag, name] = /^\/assets\/([^/]+)\/(.+)$/.exec(req.url ?? '') ?? [];
+    const asset = releases.find((release) => release.tag === tag)?.assets[
+      name ?? ''
+    ];
+    send(asset === undefined ? 404 : 200, asset ?? '');
+  });
+  const listening = Promise.withResolvers<void>();
+  server.listen(0, '127.0.0.1', listening.resolve);
+  await listening.promise;
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('TMPDIR', home);
+  vi.stubEnv('IMPECCABLE_CHANNEL', '');
+  vi.stubEnv('IMPECCABLE_UPDATE_HOST', base);
+  vi.stubEnv('OMP_IMPECCABLE_GITHUB_API', base);
+  vi.stubEnv('OMP_IMPECCABLE_CLI', cli);
+  vi.stubEnv('FAKE_ENGINE_PIN', '0.1.40');
+  vi.stubEnv('FAKE_SKILL_VERSION', '4.13.6');
+  onTestFinished(async () => {
+    vi.unstubAllEnvs();
+    const closed = Promise.withResolvers<void>();
+    server.close(() => closed.resolve());
+    server.closeAllConnections();
+    await closed.promise;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  return {
+    project,
+    skillRoot,
+    home,
+    releases,
+    cliArgs: path.join(home, 'cli-args'),
+    config: path.join(home, '.impeccable', 'config.json'),
+  };
 }
 
 const NOT_WIRED_OUTPUT = [

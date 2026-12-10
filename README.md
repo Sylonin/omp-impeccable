@@ -59,7 +59,19 @@ Install or update the upstream Impeccable skill:
 /impeccable update --channel=beta  # follows Impeccable's beta releases from now on; --channel=stable switches back
 ```
 
-A project that runs its own patched engine keeps its patches in `.omp/skills/impeccable/patches`. Install and update refuse to touch such a skill, because replacing the folder would delete that engine. Delete the `patches` folder first to switch to the stock skill.
+A project can run a patched build of Impeccable's engine that a fork of Impeccable publishes as GitHub releases. Such a project names the fork in `.omp/skills/impeccable/patches/fork.json`:
+
+```json
+{ "repo": "<owner>/<name>" }
+```
+
+There, `/impeccable install` and `/impeccable update` install the stock skill for the channel, as elsewhere, and then the fork's engine for that release:
+
+1. Find the fork's release `patched-v<version>-<n>` for the channel's version. The highest `n` is the newest build.
+2. Download the engine for this machine (`impeccable-<os>-<arch>`), check it against the release's `.sha256`, and check that it reports the engine version the skill pins.
+3. Put the engine in `.omp/skills/impeccable/scripts/bin/<os>-<arch>/`, where the skill's launcher runs it, and the release's patch files in `patches/`. `fork.json` then also records the release, the engine version and its sha256.
+
+If the fork has no release for that version yet, or a check fails, the project stays as it is. Update skips a build the project already has. A `patches` folder without `fork.json` stops both commands, because replacing the folder would delete the project's engine; delete the `patches` folder to switch to the stock skill. [Sylonin/impeccable](https://github.com/Sylonin/impeccable) is such a fork: its README lists its patches and how its releases are built.
 
 Run Impeccable from OMP. As in the [Impeccable docs](https://impeccable.style/docs/), `/impeccable` takes a command or a plain request, and anything that is not one of the OMP commands below goes to the skill as written:
 
