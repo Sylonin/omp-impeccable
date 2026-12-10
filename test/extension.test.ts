@@ -20,6 +20,7 @@ import impeccableExtension, {
 } from '../extensions/impeccable.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
+const zod = await realZodShim();
 
 describe('impeccable extension', () => {
   test('package exposes the OMP extensions without vendoring Impeccable', () => {
@@ -1756,6 +1757,48 @@ Existing /audit command
     });
   });
 
+  describe('path parameters for tool commands', () => {
+    type WireSchema = {
+      (value: unknown): unknown;
+      toJsonSchema(): { properties: Record<string, Record<string, unknown>> };
+    };
+    const wireSchema = async (tool: string) => {
+      const harness = loadExtension();
+      const found = harness.tools.get(tool);
+      if (!found) throw new Error(`${tool} was not registered`);
+      return found.parameters as unknown as WireSchema;
+    };
+
+    test('a changed file is not read as a cwd-relative path', async () => {
+      const reply = await wireSchema('impeccable_live_reply');
+      const { properties } = reply.toJsonSchema();
+
+      expect(properties.file['x-omp-path']).toBe(false);
+      expect(properties.file.type).toBe('string');
+      expect(Object.keys(properties.id)).not.toContain('x-omp-path');
+    });
+
+    test('marked parameters still reject a wrong type', async () => {
+      const reply = await wireSchema('impeccable_live_reply');
+
+      expect(String(reply({ id: 'e1', status: 'done', file: 3 }))).toMatch(
+        /file must be .* or undefined \(was a number\)/,
+      );
+      expect(reply({ id: 'e1', status: 'done', file: 'a.css' })).toEqual({
+        id: 'e1',
+        status: 'done',
+        file: 'a.css',
+      });
+    });
+
+    test('the complete tool has no path-like parameter to mark', async () => {
+      const complete = await wireSchema('impeccable_live_complete');
+
+      for (const property of Object.values(complete.toJsonSchema().properties))
+        expect(Object.keys(property)).not.toContain('x-omp-path');
+    });
+  });
+
   test('summarizeLiveStatus handles empty and non-JSON output', () => {
     expect(summarizeLiveStatus('')).toBe('No Impeccable live status.');
     expect(summarizeLiveStatus('plain text')).toBe('plain text');
@@ -1932,6 +1975,18 @@ async function argumentCompletions(
   );
 }
 
+// The real pi.zod shim, so the tools' parameters validate and emit JSON Schema. It lives in a dependency of pi-coding-agent, so it is found through that package's real path.
+async function realZodShim(): Promise<ExtensionAPI['zod']> {
+  const modules = path.join(
+    fs.realpathSync(
+      path.join(root, 'node_modules', '@oh-my-pi', 'pi-coding-agent'),
+    ),
+    '..',
+    '..',
+  );
+  return import(path.join(modules, '@oh-my-pi', 'omptype', 'src', 'zod.ts'));
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -1972,23 +2027,8 @@ function loadExtension(
   const commands = new Map<string, TestCommand>();
   const tools = new Map<string, ToolDefinition>();
   const messages: SentMessage[] = [];
-  const schema = () => ({
-    describe() {
-      return this;
-    },
-    optional() {
-      return this;
-    },
-  });
-  const z = {
-    object: (shape: unknown) => ({ shape }),
-    string: schema,
-    enum: schema,
-    boolean: schema,
-    any: schema,
-  };
   const api = {
-    zod: { z },
+    zod,
     on(name: string, handler: EventHandler) {
       const list = handlers.get(name) ?? [];
       list.push(handler);

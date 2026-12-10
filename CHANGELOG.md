@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Mark `impeccable_live_reply`'s `file` parameter as not a cwd-relative path (`x-omp-path: false`). OMP 19.4.10 refuses a tool command after the shell has changed directory when a path-like parameter is relative or omitted, and `file` is relative to the project root and optional. `impeccable_live_complete` has no path-like parameter.
 - Hide `impeccable_live_reply` and `impeccable_live_complete` from subagents that have no `bash`. OMP adds every extension tool to every subagent and sends them as full schemas when `bash` is missing, which inflates the subagent's first prompt. Subagents with `bash` and the main session are unchanged. A user-written agent without `bash` that lists one of these tools in its `tools:` line loses it.
 - Pass Impeccable's one-time usage-data notice on to the agent. `impeccable context` prints it (`TELEMETRY_NOTICE`) until the user has been told, but never while `CI` is set, and OMP sets `CI=true` in every agent shell, so OMP users were never told. While `~/.impeccable/config.json` holds no telemetry choice, the plugin reruns `context` from its own environment after the agent's run and adds the line to the result. That run records the user as told, as upstream's does.
 - Add `--channel=stable|beta` to `/impeccable install` and `/impeccable update`. Impeccable 4.13 saves the channel in the user config, and later installs and updates follow it.

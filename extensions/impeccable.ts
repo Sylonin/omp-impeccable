@@ -312,7 +312,7 @@ export default function impeccableExtension(pi: ExtensionAPI) {
     label: 'Impeccable Live Reply',
     description:
       'Reply to an Impeccable live event after handling generate, steer, manual Apply, or variant mount failure work.',
-    parameters: liveReplyParams,
+    parameters: markPathParameters(liveReplyParams, { file: false }),
     ...liveReplyCard,
     async execute(
       _toolCallId,
@@ -2043,6 +2043,25 @@ function replaceProjectOmpAgents(source: string, cwd: string) {
     const agent = readFileSync(join(source, entry), 'utf8');
     writeFileSync(join(dest, entry), ompAgent(agent));
   }
+}
+
+// omp's tool-command host refuses a call after the shell `cd`'d away when a parameter named like a path is
+// relative or omitted, unless its wire schema says `x-omp-path`: false (not a cwd-relative path) or "cwd".
+// Only the top-level parameters object's `toJsonSchema` survives into the wire schema, so mark it there.
+function markPathParameters<
+  T extends { toJsonSchema(...args: never[]): Record<string, unknown> },
+>(schema: T, markers: Record<string, false | 'cwd'>): T {
+  const emit = schema.toJsonSchema.bind(schema) as (
+    ...args: unknown[]
+  ) => Record<string, unknown>;
+  schema.toJsonSchema = ((...args: unknown[]) => {
+    const json = emit(...args);
+    const properties = json.properties as Record<string, object>;
+    for (const [key, marker] of Object.entries(markers))
+      properties[key] = { ...properties[key], 'x-omp-path': marker };
+    return json;
+  }) as T['toJsonSchema'];
+  return schema;
 }
 
 // OMP reads Claude agent frontmatter except `model: inherit` (omitting model inherits), `effort`, and
