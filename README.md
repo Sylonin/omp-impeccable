@@ -33,7 +33,7 @@ Since Impeccable 4.6, `npx impeccable install --providers=omp` installs the skil
 
 ### Subagent prompts
 
-OMP adds every extension tool to every subagent, and sends them as full schemas when the agent has no `bash`. The plugin therefore removes `impeccable_live_reply` and `impeccable_live_complete` from subagents without `bash`. Subagents with `bash` and the main session keep them. A user-written agent without `bash` that lists one of these tools in its `tools:` line loses it.
+OMP adds every extension tool to every subagent: as tool commands when the agent has `bash`, and as full schemas when it has not. Only the main session replies to live events, so the plugin removes `impeccable_live_reply` and `impeccable_live_complete` from every subagent that runs an agent definition. The main session and `/tan` clones keep them. A user-written agent that lists one of these tools in its `tools:` line loses it.
 
 ## Install
 

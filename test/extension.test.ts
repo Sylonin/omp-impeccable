@@ -2035,7 +2035,7 @@ Existing /audit command
       expect(harness.activeToolCalls).toEqual([others]);
     });
 
-    test('a subagent with bash keeps every tool', async () => {
+    test("a subagent with bash loses this extension's tools too", async () => {
       const harness = loadExtension([], {
         activeTools: [...others, 'bash', ...ownTools],
       });
@@ -2044,6 +2044,20 @@ Existing /audit command
         'session_start',
         {},
         makeContext(root, { agentKind: 'sub' }),
+      );
+
+      expect(harness.activeToolCalls).toEqual([[...others, 'bash']]);
+    });
+
+    test('a /tan clone, which runs no agent definition, keeps every tool', async () => {
+      const harness = loadExtension([], {
+        activeTools: [...others, 'bash', ...ownTools],
+      });
+
+      await harness.emit(
+        'session_start',
+        {},
+        makeContext(root, { agentKind: 'sub', agentName: 'sub' }),
       );
 
       expect(harness.activeToolCalls).toEqual([]);
@@ -2278,7 +2292,7 @@ type TestCommand = Omit<
 type TestContext = {
   cwd: string;
   hasUI: boolean;
-  agent: { kind: 'main' | 'sub' };
+  agent: { kind: 'main' | 'sub'; name: string };
   ui: TestUI;
   isIdle: () => boolean;
   signal: AbortSignal | undefined;
@@ -2443,8 +2457,10 @@ function makeContext(
     throwOnNotify,
     sessionFile,
     agentKind = 'main',
+    agentName = agentKind === 'sub' ? 'task' : 'main',
   }: {
     agentKind?: 'main' | 'sub';
+    agentName?: string;
     idle?: boolean;
     hasUI?: boolean;
     throwOnNotify?: (message: string) => boolean;
@@ -2474,7 +2490,7 @@ function makeContext(
   return {
     cwd,
     hasUI,
-    agent: { kind: agentKind },
+    agent: { kind: agentKind, name: agentName },
     ui,
     isIdle: () => idle,
     signal: undefined,

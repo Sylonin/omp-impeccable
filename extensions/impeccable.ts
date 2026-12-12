@@ -65,11 +65,11 @@ export default function impeccableExtension(pi: ExtensionAPI) {
     if (live.active) startIndicator(live, ctx);
   });
 
-  // omp sends every extension tool to a subagent; without bash they arrive as full schemas.
+  // omp gives every extension tool to every subagent (as tool commands with bash, full schemas without), and only the
+  // main session uses ours. /tan clones run no agent definition (name "sub") and keep them.
   pi.on('session_start', async (_event, ctx) => {
-    if (ctx.agent.kind !== 'sub') return;
+    if (ctx.agent.kind !== 'sub' || ctx.agent.name === 'sub') return;
     const active = pi.getActiveTools();
-    if (active.includes('bash')) return;
     const kept = active.filter((name) => !ownTools.has(name));
     if (kept.length < active.length) await pi.setActiveTools(kept);
   });
