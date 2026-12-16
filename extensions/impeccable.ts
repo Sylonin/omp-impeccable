@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url';
 import type {
   ExtensionAPI,
   ExtensionContext,
-  ToolResultEvent,
 } from '@oh-my-pi/pi-coding-agent/extensibility/extensions/types';
 import {
   type ImpeccableMessageDetails,
@@ -123,7 +122,7 @@ export default function impeccableExtension(pi: ExtensionAPI) {
   pi.on('tool_call', (event, ctx) => {
     if (event.toolName === 'write') {
       const { path } = event.input;
-      if (typeof path === 'string' && designHookActive(ctx.cwd))
+      if (typeof path === 'string' && designHookWired(ctx.cwd))
         writtenBefore.set(event.toolCallId, fileBefore(resolve(ctx.cwd, path)));
       return;
     }
@@ -178,22 +177,20 @@ export default function impeccableExtension(pi: ExtensionAPI) {
       const output = textOf(event.content);
       const notes = [
         await openServedPage(servedPages, command, output, ctx),
-        await telemetryNotice(command, output, ctx.cwd),
+        manualDetectorNote(output, ctx.cwd),
+        hooksNotWiredNote(output, command, ctx.cwd),
+        updateAvailableNote(output, ctx.cwd),
       ].filter((note) => note !== undefined);
-      const content: ToolResultEvent['content'] = notes.length
-        ? [
-            ...event.content,
-            ...notes.map((text) => ({ type: 'text' as const, text })),
-          ]
-        : event.content;
-      return (
-        withManualDetectorOverride(content, ctx.cwd) ??
-        withHooksNotWiredOverride(content, command, ctx.cwd) ??
-        (notes.length ? { content } : undefined)
-      );
+      if (!notes.length) return;
+      return {
+        content: [
+          ...event.content,
+          ...notes.map((text) => ({ type: 'text' as const, text })),
+        ],
+      };
     }
     if (event.toolName !== 'edit' && event.toolName !== 'write') return;
-    const skillRoot = designHookActive(ctx.cwd);
+    const skillRoot = designHookWired(ctx.cwd);
     if (!skillRoot) return;
     const notes: string[] = [];
     for (const [file, before] of changedFiles(
@@ -219,7 +216,7 @@ export default function impeccableExtension(pi: ExtensionAPI) {
   pi.on('agent_end', async (event, ctx) => {
     if (event.willContinue) return;
     writtenBefore.clear();
-    const skillRoot = designHookActive(ctx.cwd);
+    const skillRoot = designHookWired(ctx.cwd);
     if (!skillRoot) return;
     // Mirrors Claude's stop_hook_active: the turn a Stop pass started cannot start another.
     const stopHookActive = designHookContinuing;
@@ -1492,24 +1489,38 @@ async function runHooksCommand(
   display(pi, `${output}${note}`, { title: 'Hooks' });
 }
 
-// Active once `hooks on` records local consent and the project has not turned the hook off.
-function designHookActive(cwd: string) {
+// Wired, this extension's stand-in for a harness manifest, once `hooks on` records local consent. The engine applies
+// `hook.enabled` itself, per file from the nearest config, so a nested project can enable what the root disables.
+function designHookWired(cwd: string) {
   const skillRoot = projectOmpSkillRoot(cwd);
   if (!isSkillRoot(skillRoot)) return undefined;
-  const dir = join(projectRoot(cwd), '.impeccable');
-  const read = (name: string) =>
-    existsSync(join(dir, name))
-      ? parseJson(readFileSync(join(dir, name), 'utf8'))
-      : null;
-  const local = read('config.local.json') as {
+  const local = readProjectConfig(cwd, 'config.local.json') as {
     hook?: { consent?: unknown };
   } | null;
-  const shared = read('config.json') as {
-    hook?: { enabled?: unknown };
-  } | null;
-  if (local?.hook?.consent !== 'accepted') return undefined;
-  if (shared?.hook?.enabled === false) return undefined;
-  return skillRoot;
+  return local?.hook?.consent === 'accepted' ? skillRoot : undefined;
+}
+
+// Wired and enabled at the project root, as upstream `hook_enabled_at` reads it: config.local.json overrides
+// config.json, and IMPECCABLE_HOOK_DISABLED overrides both.
+function designHookActive(cwd: string) {
+  const skillRoot = designHookWired(cwd);
+  const disabled = /^(1|true|yes|on)$/i.test(
+    process.env.IMPECCABLE_HOOK_DISABLED?.trim() ?? '',
+  );
+  if (!skillRoot || disabled) return undefined;
+  let enabled = true;
+  for (const name of ['config.json', 'config.local.json']) {
+    const hook = (readProjectConfig(cwd, name) as { hook?: unknown } | null)
+      ?.hook;
+    if (hook && typeof hook === 'object' && 'enabled' in hook)
+      enabled = hook.enabled !== false;
+  }
+  return enabled ? skillRoot : undefined;
+}
+
+function readProjectConfig(cwd: string, name: string) {
+  const file = join(projectRoot(cwd), '.impeccable', name);
+  return existsSync(file) ? parseJson(readFileSync(file, 'utf8')) : null;
 }
 
 // Each file the call changed, with its text before the call: null when the call created it, undefined when unknown.
@@ -1981,55 +1992,21 @@ export function browserCommand(
 
 // Upstream `impeccable context` sees no OMP hook manifest, so it asks for a manual detector run
 // that this extension's design hook already covers.
-function withManualDetectorOverride(
-  content: ToolResultEvent['content'],
-  cwd: string,
-) {
-  const directive = content.some(
-    (block) =>
-      block.type === 'text' && block.text.includes('MANUAL_DETECTOR_REQUIRED:'),
-  );
-  if (!directive || !designHookActive(cwd)) return undefined;
-  return {
-    content: [
-      ...content,
-      {
-        type: 'text' as const,
-        text: 'omp-impeccable overrides the MANUAL_DETECTOR_REQUIRED line above. Upstream Impeccable cannot see OMP hooks, but the omp-impeccable design hook is active in this session: it runs after edit and write tool calls and when you finish. Skip that manual detector run.',
-      },
-    ],
-  };
+function manualDetectorNote(output: string, cwd: string) {
+  if (!output.includes('MANUAL_DETECTOR_REQUIRED:') || !designHookActive(cwd))
+    return undefined;
+  return 'omp-impeccable overrides the MANUAL_DETECTOR_REQUIRED line above. Upstream Impeccable cannot see OMP hooks, but the omp-impeccable design hook is active in this session: it runs after edit and write tool calls and when you finish. Skip that manual detector run.';
 }
 
-// Impeccable's `context` tells the user once about the usage data Impeccable collects (TELEMETRY_NOTICE), but
-// never while CI is set, and OMP sets CI=true in every agent shell. Until the user config holds a choice, rerun it
-// from the extension's own environment, which also records the user as told, and pass the line on.
-async function telemetryNotice(command: unknown, output: string, cwd: string) {
+// Upstream `context` names `npx impeccable update`, which replaces the project skill without this extension's
+// steps: it drops a patched engine and leaves the subagents in .omp/agents as they were.
+function updateAvailableNote(output: string, cwd: string) {
   if (
-    typeof command !== 'string' ||
-    !/\bimpeccable(?:\.cmd)?['"]?\s+context\b/.test(command) ||
-    output.includes('TELEMETRY_NOTICE:') ||
-    telemetryChoiceRecorded()
+    !/^UPDATE_AVAILABLE: /m.test(output) ||
+    !isSkillRoot(projectOmpSkillRoot(cwd))
   )
     return undefined;
-  const skillRoot = locateSkill(cwd);
-  if (!skillRoot) return undefined;
-  const target = option(tokenize(command), 'target');
-  const rerun = await runLauncher(
-    skillRoot,
-    'context',
-    target ? ['--target', target] : [],
-    cwd,
-  );
-  const notice = /^TELEMETRY_NOTICE: .+$/m.exec(rerun.stdout)?.[0];
-  return notice
-    ? `omp-impeccable adds this line, which Impeccable's context leaves out of OMP shells because OMP sets CI=true in them:\n${notice}`
-    : undefined;
-}
-
-// Upstream `telemetry::choice_recorded`: a `telemetry` answer in ~/.impeccable/config.json.
-function telemetryChoiceRecorded() {
-  return typeof readUserConfig().telemetry === 'boolean';
+  return "omp-impeccable overrides the command in the UPDATE_AVAILABLE line above. In OMP the user updates this project's skill by typing /impeccable update, which also refreshes its subagents in .omp/agents and keeps a patched engine. Name /impeccable update when you mention the update, and never run `npx impeccable update` yourself.";
 }
 
 // Upstream's user config, shared by every project on this machine.
@@ -2049,23 +2026,11 @@ function readUserConfig(): Record<string, unknown> {
 
 // Upstream `hooks on` and `hooks status` read only harness manifests, so in OMP they report the hook as
 // not wired and `reference/hooks.md` tells the agent not to claim it runs.
-function withHooksNotWiredOverride(
-  content: ToolResultEvent['content'],
-  command: unknown,
-  cwd: string,
-) {
+function hooksNotWiredNote(output: string, command: unknown, cwd: string) {
   if (typeof command !== 'string' || !/\bhooks\b/.test(command))
     return undefined;
-  const notWired = content.some(
-    (block) => block.type === 'text' && HOOKS_NOT_WIRED.test(block.text),
-  );
-  if (!notWired || !designHookActive(cwd)) return undefined;
-  return {
-    content: [
-      ...content,
-      { type: 'text' as const, text: HOOKS_NOT_WIRED_NOTE },
-    ],
-  };
+  if (!HOOKS_NOT_WIRED.test(output) || !designHookActive(cwd)) return undefined;
+  return HOOKS_NOT_WIRED_NOTE;
 }
 
 function readDelivery(tokens: string[]): Delivery | undefined {

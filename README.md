@@ -29,7 +29,7 @@ Since Impeccable 4.6, `npx impeccable install --providers=omp` installs the skil
 | Design hook | None; the skill asks for one manual detector run instead, and `hooks status` reports no wired harness | Runs after `edit`/`write` and when the agent finishes |
 | Live mode | The agent runs `live-poll` as a foreground loop and pauses it after three empty 10-minute polls | Background poll that keeps waiting without spending agent turns; events arrive as hidden messages while OMP stays usable |
 | Decision page and component review | `serve-question` and `component-review serve` refuse with "no browser", because OMP sets `CI=true` in its shell | Served, and opened in your browser |
-| Usage-data notice | `impeccable context` never shows it, because OMP sets `CI=true` in its shell | Passed on to the agent once, as upstream intends |
+| Update notice | `impeccable context` tells the agent to offer `npx impeccable update`, which replaces the project skill without the subagents in `.omp/agents` and drops a patched engine | The agent offers `/impeccable update` instead |
 
 ### Subagent prompts
 
@@ -95,7 +95,7 @@ A request that starts with an OMP command word (`install`, `update`, `live`, `st
 
 Pinned shortcuts are handled by the plugin when it is loaded. The `.omp/commands/*.md` file is also a native OMP fallback prompt, so the project still documents the shortcut.
 
-Upstream installs the design hook as a harness manifest. OMP has none, so the plugin runs the same hook itself once `/impeccable hooks on` has recorded consent in `.impeccable/config.local.json`. It scans files changed by the `edit` and `write` tools and appends findings to the tool result. It also sends each file's text from before the call, so from Impeccable 4.13.6 the hook reports only the findings the call introduced, not the ones the file already had. When the agent finishes, it runs upstream's deep pass over the files the agent changed during the session and, if there are findings, starts one follow-up turn to handle them. From Impeccable 4.13.4 each finding is reported once per session. Upstream `impeccable context` and `hooks status` cannot see this hook, so the plugin marks their `MANUAL_DETECTOR_REQUIRED` request and "not wired" lines as covered. It also passes the OMP session id to `build-phase` commands, so the end-of-run pass can remind the agent of a comp build it left unfinished.
+Upstream installs the design hook as a harness manifest. OMP has none, so the plugin runs the same hook itself once `/impeccable hooks on` has recorded consent in `.impeccable/config.local.json`. It scans files changed by the `edit` and `write` tools and appends findings to the tool result. The hook applies `hook.enabled` itself: from Impeccable 4.13.16 it reads each file's nearest `.impeccable/config.json`, so a nested project can turn the hook on where the project root turns it off. It also sends each file's text from before the call, so from Impeccable 4.13.6 the hook reports only the findings the call introduced, not the ones the file already had. When the agent finishes, it runs upstream's deep pass over the files the agent changed during the session and, if there are findings, starts one follow-up turn to handle them. From Impeccable 4.13.4 each finding is reported once per session. Upstream `impeccable context` and `hooks status` cannot see this hook, so the plugin marks their `MANUAL_DETECTOR_REQUIRED` request and "not wired" lines as covered. It also passes the OMP session id to `build-phase` commands, so the end-of-run pass can remind the agent of a comp build it left unfinished.
 
 Start the non-blocking live loop:
 
@@ -135,7 +135,7 @@ When the OMP session has a UI and its own environment shows a desktop (no `CI`, 
 
 ### Usage data
 
-Impeccable collects anonymous usage data: which visual template a design was inspired by, never code, files or project names (see [impeccable.style/privacy](https://impeccable.style/privacy)). Upstream tells you once, through the agent, when `impeccable context` runs, but not while `CI` is set, so in OMP's shells it never would. Until `~/.impeccable/config.json` records a choice, the plugin runs `context` once more from its own environment, which records that you were told, and passes the notice on to the agent. To opt out, ask the agent, or set `DO_NOT_TRACK=1` or `IMPECCABLE_NO_TELEMETRY=1`. Opting out also turns off world building and update checks.
+Impeccable can collect anonymous usage data: which visual template a design was inspired by, never code, files or project names (see [impeccable.style/privacy](https://impeccable.style/privacy)). Since Impeccable 4.13.14 it sends nothing until you say yes, and a `"telemetry": true` saved by an earlier version does not count as yes. World building asks the question once, before its first roll, but not while `CI` is set, so in OMP's shells it never asks and nothing is sent. To opt in, ask the agent to run `.omp/skills/impeccable/scripts/impeccable telemetry on`; `telemetry off` opts out again.
 
 ### Impeccable account features
 

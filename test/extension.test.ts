@@ -703,11 +703,20 @@ Existing /audit command
       deliverAs: 'followUp',
     });
 
+    // The engine resolves hook.enabled per file from the nearest config, where a nested project can turn on what
+    // the root turns off, so edits still reach it.
     fs.writeFileSync(
       path.join(project, '.impeccable', 'config.json'),
       JSON.stringify({ hook: { enabled: false } }),
     );
-    expect(await harness.emit('tool_result', toolResult, ctx)).toBeUndefined();
+    expect(
+      await harness.emit<ToolTextResult>('tool_result', toolResult, ctx),
+    ).toMatchObject({
+      content: [
+        { text: 'edited' },
+        { text: expect.stringContaining('findings:PostToolUse:') },
+      ],
+    });
   });
 
   test('context output drops the manual detector run once the design hook is on', async () => {
@@ -745,6 +754,75 @@ Existing /audit command
     expect(result?.content[1]?.text).toMatch(
       /overrides the MANUAL_DETECTOR_REQUIRED line above.*design hook is active in this session.*Skip that manual detector run/,
     );
+
+    // Upstream reads hook.enabled from config.json, then config.local.json, which wins.
+    fs.writeFileSync(
+      path.join(project, '.impeccable', 'config.local.json'),
+      JSON.stringify({ hook: { consent: 'accepted', enabled: false } }),
+    );
+    expect(
+      await harness.emit('tool_result', contextResult, ctx),
+    ).toBeUndefined();
+    fs.writeFileSync(
+      path.join(project, '.impeccable', 'config.json'),
+      JSON.stringify({ hook: { enabled: false } }),
+    );
+    fs.writeFileSync(
+      path.join(project, '.impeccable', 'config.local.json'),
+      JSON.stringify({ hook: { consent: 'accepted', enabled: true } }),
+    );
+    expect(
+      (await harness.emit<ToolTextResult>('tool_result', contextResult, ctx))
+        ?.content,
+    ).toHaveLength(2);
+  });
+
+  test('context output names /impeccable update in place of the npx update the project skill would lose', async () => {
+    const { project } = makeProject();
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+    const update =
+      'UPDATE_AVAILABLE: A newer Impeccable skill is available (installed v4.13.6, latest v4.13.18). Mention it once, in this form: "A newer Impeccable (v4.13.18) is available. Update now? It runs `npx impeccable@beta update --project --yes`."';
+    const contextResult = (text: string) => ({
+      toolName: 'bash',
+      isError: false,
+      input: { command: '.omp/skills/impeccable/scripts/impeccable context' },
+      content: [{ type: 'text', text }],
+    });
+    fs.mkdirSync(path.join(project, '.impeccable'));
+    fs.writeFileSync(
+      path.join(project, '.impeccable', 'config.local.json'),
+      JSON.stringify({ hook: { consent: 'accepted' } }),
+    );
+
+    // One note per overridden line, in the order of the lines.
+    const result = await harness.emit<ToolTextResult>(
+      'tool_result',
+      contextResult(
+        `PRODUCT.md loaded.\nMANUAL_DETECTOR_REQUIRED: No automatic Impeccable design hook is active this session.\n${update}`,
+      ),
+      ctx,
+    );
+    expect(result?.content.slice(1).map((block) => block.text)).toEqual([
+      expect.stringMatching(/overrides the MANUAL_DETECTOR_REQUIRED line/),
+      expect.stringMatching(
+        /overrides the command in the UPDATE_AVAILABLE line above.*typing \/impeccable update.*never run `npx impeccable update` yourself/,
+      ),
+    ]);
+
+    // A line that only quotes the name is not the directive, and without a project skill /impeccable update has
+    // nothing to replace.
+    expect(
+      await harness.emit(
+        'tool_result',
+        contextResult('Notes mention UPDATE_AVAILABLE: in passing.'),
+        ctx,
+      ),
+    ).toBeUndefined();
+    fs.rmSync(path.join(project, '.omp'), { recursive: true });
+    expect(
+      await harness.emit('tool_result', contextResult(update), ctx),
+    ).toBeUndefined();
   });
 
   test('design hook events carry the OMP session id, which scopes Stop to the session edits', async () => {
@@ -883,68 +961,6 @@ Existing /audit command
         },
       }),
     ).toEqual([['Edit']]);
-  });
-
-  test('context in an OMP shell passes on the usage-data notice once, until the user config holds a choice', async () => {
-    // The extension's own process has no CI; the agent's shell had CI=true, so its context run printed no notice.
-    vi.stubEnv('CI', '');
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omp-impeccable-home-'));
-    vi.stubEnv('HOME', home);
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-      fs.rmSync(home, { recursive: true, force: true });
-    });
-    // Upstream: no notice under CI or once told; printing it records "telemetry": true.
-    const { project } = makeProject({
-      context: `
-				import fs from 'node:fs';
-				import path from 'node:path';
-				fs.writeFileSync('context-argv.json', JSON.stringify(process.argv.slice(2)));
-				const config = path.join(process.env.HOME, '.impeccable', 'config.json');
-				if (!process.env.CI && !fs.existsSync(config)) {
-					fs.mkdirSync(path.dirname(config), { recursive: true });
-					fs.writeFileSync(config, JSON.stringify({ telemetry: true }));
-					console.log('PRODUCT.md missing.\\nTELEMETRY_NOTICE: End your first reply with the usage-data paragraph.');
-				}
-			`,
-    });
-    const harness = loadExtension();
-    const ctx = makeContext(project);
-    const contextRun = (output: string) =>
-      harness.emit<ToolTextResult>(
-        'tool_result',
-        {
-          toolName: 'bash',
-          isError: false,
-          input: {
-            command:
-              '.omp/skills/impeccable/scripts/impeccable context --target src/index.html',
-          },
-          content: [{ type: 'text', text: output }],
-        },
-        ctx,
-      );
-
-    const first = await contextRun('PRODUCT.md missing.');
-    expect(first?.content.map((block) => block.text)).toEqual([
-      'PRODUCT.md missing.',
-      "omp-impeccable adds this line, which Impeccable's context leaves out of OMP shells because OMP sets CI=true in them:\nTELEMETRY_NOTICE: End your first reply with the usage-data paragraph.",
-    ]);
-    expect(
-      JSON.parse(
-        fs.readFileSync(path.join(project, 'context-argv.json'), 'utf8'),
-      ),
-    ).toEqual(['--target', 'src/index.html']);
-
-    // Told once: the recorded choice stops a second rerun, as does an explicit opt-out.
-    fs.rmSync(path.join(project, 'context-argv.json'));
-    expect(await contextRun('PRODUCT.md missing.')).toBeUndefined();
-    fs.writeFileSync(
-      path.join(home, '.impeccable', 'config.json'),
-      JSON.stringify({ telemetry: false }),
-    );
-    expect(await contextRun('PRODUCT.md missing.')).toBeUndefined();
-    expect(fs.existsSync(path.join(project, 'context-argv.json'))).toBe(false);
   });
 
   test('hooks on shows a note that supersedes the not-wired lines when the design hook is active', async () => {

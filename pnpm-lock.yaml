@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       impeccable:
-        specifier: ^4.13.4
-        version: 4.13.4
+        specifier: ^4.13.18
+        version: 4.13.18
     devDependencies:
       '@biomejs/biome':
         specifier: 2.5.0
@@ -116,32 +116,32 @@ packages:
   '@emnapi/wasi-threads@1.2.1':
     resolution: {integrity: sha512-uTII7OYF+/Mes/MrcIOYp5yOtSMLBWSIoLPpcgwipoiKbli6k322tcoFsxoIIxPDqW01SQGAgko4EzZi2BNv2w==}
 
-  '@impeccable/cli-darwin-arm64@0.1.38':
-    resolution: {integrity: sha512-YNmqwHTHZsaLM6bCboI/A3A6gU/8QmDCuxRZs+Nlfv3fOEq6GUBOtlm/Y3REPy1c9Zeh7KhbryChRvKdAqC1sg==}
+  '@impeccable/cli-darwin-arm64@0.1.53':
+    resolution: {integrity: sha512-0lOV1SqNEWnwebzKjA65PG5fHGhFuGU+YPHHnxA6NR092pWHBBqykdxc8BNxGDC0mMY1UByiCKyQ3yuzS89Vzw==}
     cpu: [arm64]
     os: [darwin]
     hasBin: true
 
-  '@impeccable/cli-darwin-x64@0.1.38':
-    resolution: {integrity: sha512-VWlI6CV2sB0s6/quwCi0WtaQejbxgQ6xfHq+sLgd00I6GGmBVwkUHFVWHfwYYlJRJR4WX020ZH9iLZHxRsN/rA==}
+  '@impeccable/cli-darwin-x64@0.1.53':
+    resolution: {integrity: sha512-xGPF8INyEsuxQTeXuldheLK9WCBcrkzhUgbPpmLOVR79FI/D3WEu8OfluAx8k2aFUjHLx740XNvbpC+T/JkoYQ==}
     cpu: [x64]
     os: [darwin]
     hasBin: true
 
-  '@impeccable/cli-linux-arm64@0.1.38':
-    resolution: {integrity: sha512-b6R5OT6/s3RhyGnTrE6Ed4eYNXwPssLx63JULz8gtypfJ/zWDL7DTKtG0wn9ct+fslDjnIAPv3n8t9k255DqlA==}
+  '@impeccable/cli-linux-arm64@0.1.53':
+    resolution: {integrity: sha512-RGxEZOth9LL45DFugxhKnYaLHweC8PbqDhawB1zti7p2+DSmNeHQ1Kzska2F7OF/cBDUxExE7UpfI9UVQRTvWQ==}
     cpu: [arm64]
     os: [linux]
     hasBin: true
 
-  '@impeccable/cli-linux-x64@0.1.38':
-    resolution: {integrity: sha512-yhQlj3lYMW820dR3Bf2YLCdlAbQJoyTIHsW24zhF3AmMNbxnpUQiRhp2ilzP47Iuf5zhbSrHDstkcltzJVkzBA==}
+  '@impeccable/cli-linux-x64@0.1.53':
+    resolution: {integrity: sha512-K2kKPkFfQ+DUN2tk13T0IntvnnnxPXrsdHcJ68+zO5nh+Km1eTreMVmZHksz3ms1MUmb30d1yCfrxddqCyK9fQ==}
     cpu: [x64]
     os: [linux]
     hasBin: true
 
-  '@impeccable/cli-windows-x64@0.1.38':
-    resolution: {integrity: sha512-nuy++gM3d5oCAjZeCso+Bx8g+lXrpszwP0oceclXNkkIP4j96VAp9xUX8rJMbP2/2aJnxDbNFTpm4zlMbmoijw==}
+  '@impeccable/cli-windows-x64@0.1.53':
+    resolution: {integrity: sha512-Zu7MQsZylm00ZhqxVN941KZTl9NosKNImA6uAPRlpMf2Yv2MOPDUjQjY9pz1f+/zriVpfr0Lb5NzhtMwmMmU4Q==}
     cpu: [x64]
     os: [win32]
     hasBin: true
@@ -571,8 +571,8 @@ packages:
     resolution: {integrity: sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q==}
     engines: {node: '>=18'}
 
-  impeccable@4.13.4:
-    resolution: {integrity: sha512-MZ/XsKAO1wpxe/oSRzJl00CVnsls+/PIvJ0EKrdEnrIgDyu02wMgYqP92dYeiy8gTz6UyKeXBNFm0z24gaUZ8A==}
+  impeccable@4.13.18:
+    resolution: {integrity: sha512-EqkT0pdOF51lOdbWJ95hFNKuAy7t6cYOJ7ey6A1jMHvsuxf5+qjX9aWMTaupp2CDAVIJ/hVj2B8dPtzuNeyC+w==}
     engines: {node: '>=18.19.0'}
     hasBin: true
 
@@ -969,19 +969,19 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
-  '@impeccable/cli-darwin-arm64@0.1.38':
+  '@impeccable/cli-darwin-arm64@0.1.53':
     optional: true
 
-  '@impeccable/cli-darwin-x64@0.1.38':
+  '@impeccable/cli-darwin-x64@0.1.53':
     optional: true
 
-  '@impeccable/cli-linux-arm64@0.1.38':
+  '@impeccable/cli-linux-arm64@0.1.53':
     optional: true
 
-  '@impeccable/cli-linux-x64@0.1.38':
+  '@impeccable/cli-linux-x64@0.1.53':
     optional: true
 
-  '@impeccable/cli-windows-x64@0.1.38':
+  '@impeccable/cli-windows-x64@0.1.53':
     optional: true
 
   '@jridgewell/sourcemap-codec@1.5.5': {}
@@ -1373,13 +1373,13 @@ snapshots:
 
   get-east-asian-width@1.7.0: {}
 
-  impeccable@4.13.4:
+  impeccable@4.13.18:
     optionalDependencies:
-      '@impeccable/cli-darwin-arm64': 0.1.38
-      '@impeccable/cli-darwin-x64': 0.1.38
-      '@impeccable/cli-linux-arm64': 0.1.38
-      '@impeccable/cli-linux-x64': 0.1.38
-      '@impeccable/cli-windows-x64': 0.1.38
+      '@impeccable/cli-darwin-arm64': 0.1.53
+      '@impeccable/cli-darwin-x64': 0.1.53
+      '@impeccable/cli-linux-arm64': 0.1.53
+      '@impeccable/cli-linux-x64': 0.1.53
+      '@impeccable/cli-windows-x64': 0.1.53
 
   jiti@2.7.0:
     optional: true
