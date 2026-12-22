@@ -180,6 +180,7 @@ export default function impeccableExtension(pi: ExtensionAPI) {
         manualDetectorNote(output, ctx.cwd),
         hooksNotWiredNote(output, command, ctx.cwd),
         updateNote(output, ctx.cwd),
+        resumeAfterLauncherReply(pi, live, ctxRef ?? ctx, command, output),
       ].filter((note) => note !== undefined);
       if (!notes.length) return;
       return {
@@ -1336,8 +1337,8 @@ function liveEventPrompt(
   skillRoot: string,
 ) {
   const next = needsLiveComplete(event)
-    ? `After cleanup, call impeccable_live_complete with id ${JSON.stringify(event.id)}. Do not poll manually.`
-    : `After handling the event, call impeccable_live_reply with id ${JSON.stringify(event.id)} and the correct status. Do not reply with bash.`;
+    ? `After cleanup, call impeccable_live_complete with id ${JSON.stringify(event.id)}. If OMP lists it as a tool command, run it in bash. Do not run the launcher's \`live-complete\` instead, and do not poll manually.`
+    : `After handling the event, call impeccable_live_reply with id ${JSON.stringify(event.id)} and the correct status. If OMP lists it as a tool command, run it in bash. Do not run the launcher's \`live-poll --reply\` instead.`;
   return [
     'Impeccable live event arrived from the background poll.',
     pathContract(skillRoot),
@@ -1357,6 +1358,32 @@ function needsLiveComplete(event: LiveEventData) {
     event._acceptResult?.carbonize === true ||
     event._completionAck?.ok === false
   );
+}
+
+// Only the plugin's reply tools restart the poll, so a reply sent with the launcher itself would leave Live silent.
+function resumeAfterLauncherReply(
+  pi: ExtensionAPI,
+  live: LiveState,
+  ctx: ExtensionContext,
+  command: unknown,
+  output: string,
+) {
+  if (!live.active || !pendingLiveEvent(live)) return undefined;
+  if (
+    typeof command !== 'string' ||
+    !/\blive-(?:poll\b.*\s--reply|complete)\b/s.test(command)
+  )
+    return undefined;
+  // `live-complete` pretty-prints its acknowledgement and `live-poll --reply` does not.
+  const compact = output.replace(/\s+/g, '');
+  if (
+    !compact.includes('"ok":true') ||
+    !compact.includes(`"id":${JSON.stringify(live.pausedFor)}`)
+  )
+    return undefined;
+  live.pausedFor = undefined;
+  startPoll(pi, live, ctx);
+  return 'omp-impeccable resumed the background live poll after that reply, so do not poll again yourself. Answer the next live event with impeccable_live_reply or impeccable_live_complete.';
 }
 
 /** The type of the live event the agent still owes a reply or cleanup for. */

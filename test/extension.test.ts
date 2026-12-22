@@ -1177,6 +1177,64 @@ Existing /audit command
     );
   });
 
+  test.each([
+    [
+      'live-poll --reply',
+      'live-poll --reply evt-1 steer_done',
+      '{"ok":true,"id":"evt-1","status":"steer_done","_instructions":"Poll again now."}',
+    ],
+    [
+      'live-complete',
+      'live-complete --id evt-1',
+      '{\n  "ok": true,\n  "id": "evt-1",\n  "phase": "completed"\n}',
+    ],
+  ])('a reply sent with the launcher %s in bash resumes the background poll', async (_name, verb, ack) => {
+    const { project } = makeProject({
+      live: 'console.log(JSON.stringify({ ok: true }));\n',
+      'live-poll': `
+        import fs from 'node:fs';
+        fs.appendFileSync('polls', '.');
+        const id = 'evt-' + fs.readFileSync('polls', 'utf8').length;
+        console.log(JSON.stringify({ type: 'steer', id }));
+      `,
+    });
+    const harness = loadExtension();
+    const ctx = makeContext(project);
+    const received = (id: string) =>
+      harness.messages.some((entry) =>
+        String(entry.message.content).includes(`"id": "${id}"`),
+      );
+    const bash = (command: string, text: string, isError = false) =>
+      harness.emit<ToolTextResult>(
+        'tool_result',
+        {
+          toolName: 'bash',
+          isError,
+          input: {
+            command: `.omp/skills/impeccable/scripts/impeccable ${command}`,
+          },
+          content: [{ type: 'text', text }],
+        },
+        ctx,
+      );
+
+    await runCommand(harness, 'live', ctx);
+    await waitFor(() => received('evt-1'), 'expected the first live event');
+
+    // A failed reply, a reply to another event and a status listing leave the event pending.
+    expect(await bash(verb, ack, true)).toBeUndefined();
+    expect(await bash(verb, ack.replace('evt-1', 'evt-9'))).toBeUndefined();
+    expect(await bash('live-status', ack)).toBeUndefined();
+    expect(fs.readFileSync(path.join(project, 'polls'), 'utf8')).toBe('.');
+
+    const result = await bash(verb, ack);
+    expect(result?.content.at(-1)?.text).toMatch(
+      /resumed the background live poll/,
+    );
+    await waitFor(() => received('evt-2'), 'expected the poll to resume');
+    await harness.emit('session_shutdown', {}, ctx);
+  });
+
   test('live delivery can be set to aside', async () => {
     const event: LiveEvent = {
       type: 'generate',
