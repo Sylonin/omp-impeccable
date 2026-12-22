@@ -179,7 +179,7 @@ export default function impeccableExtension(pi: ExtensionAPI) {
         await openServedPage(servedPages, command, output, ctx),
         manualDetectorNote(output, ctx.cwd),
         hooksNotWiredNote(output, command, ctx.cwd),
-        updateAvailableNote(output, ctx.cwd),
+        updateNote(output, ctx.cwd),
       ].filter((note) => note !== undefined);
       if (!notes.length) return;
       return {
@@ -1998,15 +1998,20 @@ function manualDetectorNote(output: string, cwd: string) {
   return 'omp-impeccable overrides the MANUAL_DETECTOR_REQUIRED line above. Upstream Impeccable cannot see OMP hooks, but the omp-impeccable design hook is active in this session: it runs after edit and write tool calls and when you finish. Skip that manual detector run.';
 }
 
-// Upstream `context` names `npx impeccable update`, which replaces the project skill without this extension's
-// steps: it drops a patched engine and leaves the subagents in .omp/agents as they were.
-function updateAvailableNote(output: string, cwd: string) {
-  if (
-    !/^UPDATE_AVAILABLE: /m.test(output) ||
-    !isSkillRoot(projectOmpSkillRoot(cwd))
-  )
-    return undefined;
-  return "omp-impeccable overrides the command in the UPDATE_AVAILABLE line above. In OMP the user updates this project's skill by typing /impeccable update, which also refreshes its subagents in .omp/agents and keeps a patched engine. Name /impeccable update when you mention the update, and never run `npx impeccable update` yourself.";
+// Upstream names `npx impeccable update`, which replaces the project skill without this extension's steps: it
+// drops a patched engine and leaves the subagents in .omp/agents as they were. `context` offers it softly;
+// below the version the server sets for new design work, `context` and `concept-seed` stop the agent and
+// dictate a reply that offers to run it.
+function updateNote(output: string, cwd: string) {
+  const directive =
+    /^(UPDATE_AVAILABLE|UPDATE_REQUIRED_FOR_WORLD_BUILDER): /m.exec(
+      output,
+    )?.[1];
+  if (!directive || !isSkillRoot(projectOmpSkillRoot(cwd))) return undefined;
+  const note = `omp-impeccable overrides the command in the ${directive} line above. In OMP the user updates this project's skill by typing /impeccable update, which also refreshes its subagents in .omp/agents and keeps a patched engine. Name /impeccable update when you mention the update, and never run \`npx impeccable update\` yourself.`;
+  return directive === 'UPDATE_AVAILABLE'
+    ? note
+    : `${note} Follow the rest of that directive, but in the message it gives you, write "Type /impeccable update to update it." in place of "Should I update it now?".`;
 }
 
 // Upstream's user config, shared by every project on this machine.

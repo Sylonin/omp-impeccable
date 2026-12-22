@@ -29,7 +29,7 @@ Since Impeccable 4.6, `npx impeccable install --providers=omp` installs the skil
 | Design hook | None; the skill asks for one manual detector run instead, and `hooks status` reports no wired harness | Runs after `edit`/`write` and when the agent finishes |
 | Live mode | The agent runs `live-poll` as a foreground loop and pauses it after three empty 10-minute polls | Background poll that keeps waiting without spending agent turns; events arrive as hidden messages while OMP stays usable |
 | Decision page and component review | `serve-question` and `component-review serve` refuse with "no browser", because OMP sets `CI=true` in its shell | Served, and opened in your browser |
-| Update notice | `impeccable context` tells the agent to offer `npx impeccable update`, which replaces the project skill without the subagents in `.omp/agents` and drops a patched engine | The agent offers `/impeccable update` instead |
+| Update notice | `impeccable context` tells the agent to offer `npx impeccable update`, and stops new design work when the skill is too old. That command replaces the project skill without the subagents in `.omp/agents` and drops a patched engine | The agent offers `/impeccable update` instead |
 
 ### Subagent prompts
 
@@ -139,7 +139,7 @@ Impeccable can collect anonymous usage data: which visual template a design was 
 
 ### Impeccable account features
 
-A signed-in Impeccable account (`npx impeccable login`) adds background work that the launcher skips while `CI` is set: design health sync, critique and prototype history uploads, daily setup reports, and taste and switch sync. Because OMP sets `CI=true` in every agent shell command, that work does not run from commands the agent runs, and the plugin has no Impeccable override for it as it does for decision pages. Set `PI_BASH_NO_CI=1` before starting OMP if you want it; that drops `CI=true` from every agent command, not only Impeccable's. The plugin's own background live poll runs without `CI`, so a variant you accept is saved to your account, and the plugin tells you the page it was saved to. Upstream connects its `impeccable` MCP server and Loop (`impeccable loop connect`) and a repository's How we build lines to Claude Code, Codex, Cursor, GitHub Copilot CLI, opencode and Antigravity, not to OMP, so the plugin does not add them either.
+A signed-in Impeccable account (`npx impeccable login`) adds background work that the launcher skips while `CI` is set: design health sync, critique and prototype history uploads, daily setup reports, and taste and switch sync. Because OMP sets `CI=true` in every agent shell command, that work does not run from commands the agent runs, and the plugin has no Impeccable override for it as it does for decision pages. Set `PI_BASH_NO_CI=1` before starting OMP if you want it; that drops `CI=true` from every agent command, not only Impeccable's. A login the agent runs also skips its follow-up questions, so sign in from your own terminal to answer them. The plugin's own background live poll runs without `CI`, so a variant you accept is saved to your account, and the plugin tells you the page it was saved to. Upstream connects its `impeccable` MCP server and Loop (`impeccable loop connect`) and a repository's How we build lines to Claude Code, Codex, Cursor, GitHub Copilot CLI, opencode and Antigravity, not to OMP, so the plugin does not add them either.
 
 ## Attribution
 

@@ -36,7 +36,7 @@
     ]
   },
   "dependencies": {
-    "impeccable": "^4.13.18"
+    "impeccable": "^4.13.20"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.0",
