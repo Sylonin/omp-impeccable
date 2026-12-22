@@ -59,7 +59,7 @@ diff <(sed -n '/^const agentReplyEvents/,/]);/p' "$plugin/extensions/impeccable.
   echo "same"
 
 section "Upstream text the plugin matches or overrides (missing means renamed)"
-for text in 'MANUAL_DETECTOR_REQUIRED:' 'No design harness is wired' 'not wired in any harness' 'TELEMETRY_NOTICE: ' \
+for text in 'MANUAL_DETECTOR_REQUIRED:' 'No design harness is wired' 'not wired in any harness' 'UPDATE_AVAILABLE: ' 'UPDATE_REQUIRED_FOR_WORLD_BUILDER: ' \
   'QUESTION URL: ' 'COMPONENT REVIEW: ' 'IMPECCABLE_QUESTION_FORCE' 'IMPECCABLE_SESSION_ID' 'stop_hook_active' \
   'hookSpecificOutput' 'Following the beta channel' 'EVENT_TYPES_NEEDING_AGENT_REPLY'; do
   git grep -q -F "$text" "$new" -- crates || echo "MISSING: $text"
