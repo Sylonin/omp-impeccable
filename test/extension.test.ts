@@ -975,6 +975,14 @@ Existing /audit command
         },
       }),
     ).toEqual([['Edit']]);
+    // The input can spell the edited file in a way that only OMP resolves; the hook runs once, on the real file.
+    expect(
+      await notes({
+        toolName: 'edit',
+        input: { path: `file://${file('a.css')}` },
+        details: { path: file('a.css'), oldText: 'b {}\n', newText: 'c {}\n' },
+      }),
+    ).toEqual([['Write', 'update', true, 'b {}\n', 'c {}\n']]);
   });
 
   test('hooks on shows a note that supersedes the not-wired lines when the design hook is active', async () => {

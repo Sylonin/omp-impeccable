@@ -1573,7 +1573,8 @@ function changedFiles(
       for (const entry of perFileResults as EditSnapshot[])
         if (entry?.isError !== true) add(entry?.path, editedBefore(entry));
   }
-  add(input.path, written);
+  // Only without a snapshot: it names the resolved file, the input the model's spelling (`~/`, `file://`, a path suffix).
+  if (files.size === 0) add(input.path, written);
   return files;
 }
 
