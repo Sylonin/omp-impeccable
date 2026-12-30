@@ -2252,18 +2252,11 @@ Existing /audit command
     expect(documenter).toContain('read');
     expect(documenter).toContain('write');
     expect(documenter).not.toContain('task');
-    expect(documenter).not.toContain('generate_image');
-
-    const producer = toolsOf(
-      agent('impeccable-asset-producer', 'description: Produces plates.'),
-    );
-    expect(producer).toContain('generate_image');
-    expect(producer).not.toContain('task');
 
     const denied = toolsOf(
       agent('impeccable-asset-producer', 'disallowedTools: Write, Edit'),
     );
-    expect(denied).toContain('generate_image');
+    expect(denied).toContain('eval');
     expect(denied).not.toContain('write');
   });
 

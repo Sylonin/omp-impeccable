@@ -2498,13 +2498,9 @@ export function ompAgent(claudeAgent: string) {
         while (/^\s+-\s/.test(source[index + 1] ?? ''))
           disallowed.push(source[++index].replace(/^\s+-\s*/, ''));
       }
-      const defaultTools = [
-        ...ompSubagentTools,
-        ...(ompSubagentExtraTools[agentName(lines)] ?? []),
-      ];
-      if (disallowed) allowTools(lines, disallowed, defaultTools);
+      if (disallowed) allowTools(lines, disallowed);
       else if (!lines.some((line) => /^tools:/.test(line)))
-        lines.push(`tools: ${defaultTools.join(', ')}`);
+        lines.push(`tools: ${ompSubagentTools.join(', ')}`);
       for (const [key, value] of ompAgentDefaults)
         if (!lines.some((line) => line.startsWith(`${key}:`)))
           lines.push(`${key}: ${value}`);
@@ -2521,20 +2517,8 @@ const ompAgentDefaults = [
   ['memory', 'false'],
 ] as const;
 
-function agentName(lines: string[]) {
-  const line = lines.find((entry) => /^name:/.test(entry)) ?? '';
-  return line
-    .replace(/^name:\s*/, '')
-    .replace(/^(['"])(.*)\1\s*$/, '$2')
-    .trim();
-}
-
 // Rewrites (or adds) the `tools` line to the allowed tools minus the OMP tools matching Claude's `disallowed`.
-function allowTools(
-  lines: string[],
-  disallowed: string[],
-  defaultTools: string[],
-) {
+function allowTools(lines: string[], disallowed: string[]) {
   const denied = new Set(
     disallowed.flatMap((tool) => {
       const name = tool.trim().toLowerCase();
@@ -2549,13 +2533,14 @@ function allowTools(
           .split(',')
           .map((tool) => tool.trim().toLowerCase())
           .filter(Boolean)
-      : defaultTools;
+      : ompSubagentTools;
   const line = `tools: ${allowed.filter((tool) => !denied.has(tool)).join(', ')}`;
   if (index >= 0) lines[index] = line;
   else lines.push(line);
 }
 
-// The built-in tools a Claude Code subagent gets by default, by their OMP names.
+// The built-in tools a Claude Code subagent gets by default, by their OMP names. `eval` also carries OMP's image
+// generation (`media.image`, omp 19.9.0+), which the asset producer prefers.
 const ompSubagentTools = [
   'read',
   'bash',
@@ -2571,12 +2556,6 @@ const ompSubagentTools = [
   'web_search',
   'todo',
 ];
-
-// Tools an agent needs beyond Claude Code's defaults, by agent name.
-const ompSubagentExtraTools: Record<string, string[]> = {
-  // Its body prefers the harness-native image tool.
-  'impeccable-asset-producer': ['generate_image'],
-};
 
 const claudeToolsInOmp: Record<string, string[]> = {
   edit: ['edit', 'ast_edit'],
